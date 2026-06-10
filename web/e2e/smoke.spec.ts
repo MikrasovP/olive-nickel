@@ -3,6 +3,14 @@
  *
  * All network calls are stubbed via page.route() — no backend required.
  *
+ * Contract notes (current backend):
+ *   - POST /api/conversations is REMOVED. The frontend generates the thread id
+ *     with crypto.randomUUID() at first send and POSTs /chat directly; the
+ *     server creates the thread from that id. So /chat must accept whatever
+ *     threadId arrives.
+ *   - GET /api/conversations excludes empty threads, so a brand-new chat won't
+ *     appear in the sidebar until its first response persists.
+ *
  * SSE chunk shapes derive from ai@6.0.199 UIMessageChunk union type:
  *   - { type: 'start', messageId?: string }
  *   - { type: 'start-step' }
@@ -78,8 +86,8 @@ const TOOL_OUTPUT = {
 };
 
 /**
- * Build the stored UIMessage array that /api/conversations/:id/messages returns.
- * Tool parts use type `tool-${toolName}` per the ai@6.0.199 updateToolPart function.
+ * Stored UIMessage array that /api/conversations/:id/messages returns.
+ * Tool parts use type `tool-${toolName}` per the ai@6.0.199 updateToolPart.
  */
 const STORED_MESSAGES = [
   {
@@ -107,10 +115,38 @@ const STORED_MESSAGES = [
   },
 ];
 
+/** A long stored conversation so the messages container actually scrolls. */
+function buildLongStoredMessages() {
+  const msgs: unknown[] = [];
+  for (let i = 0; i < 12; i++) {
+    msgs.push({
+      id: `long-user-${i}`,
+      role: 'user',
+      parts: [{ type: 'text', text: `Question number ${i} about a product I might want to buy.` }],
+    });
+    msgs.push({
+      id: `long-assistant-${i}`,
+      role: 'assistant',
+      parts: [
+        {
+          type: 'text',
+          text:
+            `This is answer number ${i}. ` +
+            'It is intentionally verbose so that the message list grows tall enough ' +
+            'to require scrolling. We repeat some filler text here to take up vertical ' +
+            'space across many lines so the container overflows its viewport height. ' +
+            'More filler. And more. And yet more padding for height.',
+          state: 'done',
+        },
+      ],
+    });
+  }
+  return msgs;
+}
+
 /**
- * Build an SSE body that DefaultChatTransport can parse.
- * Each chunk is: data: <JSON>\n\n
- * End with: data: [DONE]\n\n
+ * SSE body DefaultChatTransport can parse.
+ * Each chunk is: data: <JSON>\n\n. End with: data: [DONE]\n\n
  */
 function buildSSEBody(): string {
   const chunks = [
@@ -143,31 +179,32 @@ function buildSSEBody(): string {
   return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
 }
 
+/** A short text-only SSE response (used by the scroll-pill test). */
+function buildTextOnlySSEBody(): string {
+  const chunks = [
+    { type: 'start', messageId: 'msg-text-1' },
+    { type: 'start-step' },
+    { type: 'text-start', id: TEXT_ID },
+    { type: 'text-delta', id: TEXT_ID, delta: 'Here is a fresh streamed reply for you to read.' },
+    { type: 'text-end', id: TEXT_ID },
+    { type: 'finish-step' },
+    { type: 'finish', finishReason: 'stop' },
+  ];
+  return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
+}
+
 // ─── Test suite ───────────────────────────────────────────────────────────────
 
 test.describe('Shopping Copilot smoke tests', () => {
   test.beforeEach(async ({ page }) => {
-    // Stub GET /api/conversations (initially empty)
+    // Stub GET /api/conversations (initially empty). No POST anymore — the
+    // backend removed pre-create; threads are created via POST /chat.
     await page.route('**/api/conversations', async (route) => {
       if (route.request().method() === 'GET') {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
           body: JSON.stringify({ conversations: [] }),
-        });
-      } else if (route.request().method() === 'POST') {
-        // POST /api/conversations — create a new conversation
-        await route.fulfill({
-          status: 201,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            conversation: {
-              id: CONV_ID,
-              title: 'New chat',
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            },
-          }),
         });
       } else {
         await route.continue();
@@ -196,7 +233,7 @@ test.describe('Shopping Copilot smoke tests', () => {
       }
     });
 
-    // Stub POST /chat (SSE stream)
+    // Stub POST /chat (SSE stream). Accepts ANY threadId in the body.
     await page.route('**/chat', async (route) => {
       if (route.request().method() === 'POST') {
         await route.fulfill({
@@ -220,21 +257,18 @@ test.describe('Shopping Copilot smoke tests', () => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
 
-    // Shopwise heading should be visible
     await expect(page.getByRole('heading', { name: 'Shopwise' })).toBeVisible();
-
-    // Suggestion chips should be visible
     await expect(page.getByRole('button', { name: /Show me budget laptops/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Gift ideas/i })).toBeVisible();
   });
 
-  // ─── Test 2: Clicking suggestion → skeletons → product cards ─────────────
+  // ─── Test 2: Clicking suggestion → skeletons → product carousel ────────────
 
   test('clicking suggestion chip shows products after streaming', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
 
-    // Update GET /api/conversations to return our conversation after first message
+    // After the first response, GET /api/conversations starts returning the thread.
     await page.route('**/api/conversations', async (route) => {
       if (route.request().method() === 'GET') {
         await route.fulfill({
@@ -242,38 +276,24 @@ test.describe('Shopping Copilot smoke tests', () => {
           contentType: 'application/json',
           body: JSON.stringify({ conversations: MOCK_CONVERSATIONS }),
         });
-      } else if (route.request().method() === 'POST') {
-        await route.fulfill({
-          status: 201,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            conversation: MOCK_CONVERSATIONS[0],
-          }),
-        });
       } else {
         await route.continue();
       }
     });
 
-    // Click the first suggestion chip
-    const suggestionBtn = page.getByRole('button', { name: /Show me budget laptops/i });
-    await suggestionBtn.click();
+    await page.getByRole('button', { name: /Show me budget laptops/i }).click();
 
-    // Wait for at least one product card to appear (indicates streaming completed)
+    // The carousel cards (article.product-card) render after streaming.
     await expect(page.locator('article.product-card').first()).toBeVisible({ timeout: 15000 });
-
-    // Should show 3 product cards
-    const cards = page.locator('article.product-card');
-    await expect(cards).toHaveCount(3, { timeout: 10000 });
+    await expect(page.locator('article.product-card')).toHaveCount(3, { timeout: 10000 });
   });
 
-  // ─── Test 3: Type and send message ────────────────────────────────────────
+  // ─── Test 3: Type and send → carousel + group header + price visible ───────
 
-  test('typing and sending "show me laptops" renders 3 product cards', async ({ page }) => {
+  test('typing and sending "show me laptops" renders a titled carousel', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
 
-    // Update GET /api/conversations to return our conversation
     await page.route('**/api/conversations', async (route) => {
       if (route.request().method() === 'GET') {
         await route.fulfill({
@@ -281,34 +301,36 @@ test.describe('Shopping Copilot smoke tests', () => {
           contentType: 'application/json',
           body: JSON.stringify({ conversations: MOCK_CONVERSATIONS }),
         });
-      } else if (route.request().method() === 'POST') {
-        await route.fulfill({
-          status: 201,
-          contentType: 'application/json',
-          body: JSON.stringify({
-            conversation: MOCK_CONVERSATIONS[0],
-          }),
-        });
       } else {
         await route.continue();
       }
     });
 
-    // Type in the textarea
     const textarea = page.getByPlaceholder('Ask about any product…');
     await textarea.fill('show me laptops');
-
-    // Click the send button
     await page.getByTitle('Send').click();
 
-    // Wait for product cards to appear
     const cards = page.locator('article.product-card');
     await expect(cards).toHaveCount(3, { timeout: 15000 });
 
-    // Verify product titles are visible
+    // Group header derived from appliedFilters.category = 'laptops' → "Laptops".
+    const sectionTitle = page.getByTestId('section-title');
+    await expect(sectionTitle).toBeVisible();
+    await expect(sectionTitle).toHaveText('Laptops');
+
+    // Product titles render.
     await expect(page.getByText('Apple MacBook Pro')).toBeVisible();
     await expect(page.getByText('Dell XPS 15')).toBeVisible();
     await expect(page.getByText('Lenovo ThinkPad X1')).toBeVisible();
+
+    // Price must be FULLY visible — no horizontal clipping on the price text.
+    const price = page.getByText('$1299.99');
+    await expect(price).toBeVisible();
+    const noClip = await price.evaluate((el) => {
+      // Price element must not be horizontally truncated.
+      return el.scrollWidth <= el.clientWidth + 1;
+    });
+    expect(noClip).toBe(true);
   });
 
   // ─── Test 4: ?c= URL param → loads history from messages endpoint ──────────
@@ -326,15 +348,11 @@ test.describe('Shopping Copilot smoke tests', () => {
       }
     });
 
-    // Navigate directly to the conversation URL
     await page.goto(`/?c=${CONV_ID}`);
     await page.waitForLoadState('networkidle');
 
-    // Product cards should render from the stored messages
     const cards = page.locator('article.product-card');
     await expect(cards).toHaveCount(3, { timeout: 15000 });
-
-    // Verify specific product titles from stored messages
     await expect(page.getByText('Apple MacBook Pro')).toBeVisible();
     await expect(page.getByText('Dell XPS 15')).toBeVisible();
   });
@@ -354,24 +372,159 @@ test.describe('Shopping Copilot smoke tests', () => {
       }
     });
 
-    // Start with the existing conversation
     await page.goto(`/?c=${CONV_ID}`);
     await page.waitForLoadState('networkidle');
 
-    // Wait for products to appear (so we know we're in a loaded state)
     await expect(page.locator('article.product-card').first()).toBeVisible({ timeout: 15000 });
 
-    // Find the "New chat" button in the sidebar
     const newChatButton = page.getByRole('button', { name: 'New chat' });
     await newChatButton.first().click();
 
-    // After clicking new chat, the empty state with suggestion chips should appear
     await expect(page.getByRole('heading', { name: 'Shopwise' })).toBeVisible({ timeout: 5000 });
-
-    // Product cards should be gone
     await expect(page.locator('article.product-card')).toHaveCount(0);
-
-    // URL should not have ?c= parameter
     expect(page.url()).not.toContain('?c=');
+  });
+
+  // ─── Test 6: Scroll pill — no auto-scroll when scrolled up ─────────────────
+
+  test('scrolled-up user sees New response pill, not an auto-scroll', async ({ page }) => {
+    const longMessages = buildLongStoredMessages();
+
+    // Long stored history so the messages container overflows.
+    await page.route(`**/api/conversations/${CONV_ID}/messages`, async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ messages: longMessages }),
+      });
+    });
+    await page.route('**/api/conversations', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ conversations: MOCK_CONVERSATIONS }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    // Text-only stream so the new reply just appends below.
+    await page.route('**/chat', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            'x-vercel-ai-ui-message-stream': 'v1',
+          },
+          body: buildTextOnlySSEBody(),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto(`/?c=${CONV_ID}`);
+    await page.waitForLoadState('networkidle');
+
+    // The scroll container is the only vertically-scrollable element here.
+    const scroller = page.locator('div.overflow-y-auto').first();
+    await expect(scroller).toBeVisible();
+
+    // Confirm it actually overflows.
+    const overflows = await scroller.evaluate((el) => el.scrollHeight - el.clientHeight > 120);
+    expect(overflows).toBe(true);
+
+    // Scroll to the top (user reading history).
+    await scroller.evaluate((el) => { el.scrollTop = 0; });
+    await page.waitForTimeout(100);
+    const beforeTop = await scroller.evaluate((el) => el.scrollTop);
+
+    // Pill should not be visible yet (we're scrolled up but no new content).
+    await expect(page.getByTestId('new-response-pill')).toHaveCount(0);
+
+    // Send a message while scrolled up.
+    await page.getByPlaceholder('Ask about any product…').fill('another question');
+    await page.getByTitle('Send').click();
+
+    // The stubbed reply arrives. We must NOT have been yanked to the bottom.
+    const pill = page.getByTestId('new-response-pill');
+    await expect(pill).toBeVisible({ timeout: 10000 });
+
+    const afterTop = await scroller.evaluate((el) => el.scrollTop);
+    // Still near the top — no auto-scroll yank.
+    expect(afterTop).toBeLessThan(beforeTop + 60);
+
+    // Click the pill → scroll to bottom (smooth) → pill disappears.
+    await pill.click();
+    await expect(pill).toHaveCount(0, { timeout: 5000 });
+
+    // Allow the smooth scroll to settle, then assert we're at the bottom.
+    await expect
+      .poll(
+        async () =>
+          scroller.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight <= 80),
+        { timeout: 5000 },
+      )
+      .toBe(true);
+  });
+
+  // ─── Test 7: Delete-confirm morph flow ─────────────────────────────────────
+
+  test('delete confirm morphs the row inline; Cancel restores, Delete removes', async ({ page }) => {
+    let conversations = [...MOCK_CONVERSATIONS];
+
+    await page.route('**/api/conversations', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ conversations }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.route(`**/api/conversations/${CONV_ID}`, async (route) => {
+      if (route.request().method() === 'DELETE') {
+        conversations = [];
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    const row = page.getByTestId('conversation-item').first();
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('Show me laptops');
+
+    // Trigger delete: the row morphs into a confirm state in place.
+    await row.hover();
+    await row.getByTestId('delete-trigger').click();
+
+    await expect(row.getByText('Delete this chat?')).toBeVisible();
+    // Title is replaced (hidden) — no overlap.
+    await expect(row).not.toContainText('Show me laptops');
+
+    // Cancel restores the original row content.
+    await row.getByTestId('cancel-delete').click();
+    await expect(row).toContainText('Show me laptops');
+    await expect(page.getByText('Delete this chat?')).toHaveCount(0);
+
+    // Now confirm a real delete → row is removed.
+    await row.hover();
+    await row.getByTestId('delete-trigger').click();
+    await page.getByTestId('confirm-delete').click();
+
+    await expect(page.getByTestId('conversation-item')).toHaveCount(0, { timeout: 5000 });
   });
 });

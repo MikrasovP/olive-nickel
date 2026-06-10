@@ -1,7 +1,8 @@
 import ReactMarkdown from 'react-markdown';
+import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { UIMessage } from 'ai';
-import { ProductGrid } from './ProductGrid';
+import { ProductSection } from './ProductSection';
 import type { ToolOutput } from '../types';
 
 interface Props {
@@ -12,19 +13,9 @@ function AssistantAvatar() {
   return (
     <div
       aria-hidden="true"
-      style={{
-        width: '26px',
-        height: '26px',
-        borderRadius: '50%',
-        background: 'var(--color-accent)',
-        flexShrink: 0,
-        marginTop: '2px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}
+      className="mt-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
     >
-      <span style={{ fontSize: '11px', color: '#fff', fontWeight: 700, letterSpacing: '-0.5px' }}>S</span>
+      <span className="text-[11px] font-bold tracking-tight text-white">S</span>
     </div>
   );
 }
@@ -40,89 +31,73 @@ function isProductToolPart(part: { type: string }): part is ToolPart {
   return part.type === 'tool-searchProducts' || part.type === 'tool-browseCategory';
 }
 
+/**
+ * Markdown component map (Task D). Most typography is handled by `.prose-chat`
+ * in index.css; links open safely in a new tab here.
+ */
+const markdownComponents: Components = {
+  a: ({ href, children, ...props }) => (
+    <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
+      {children}
+    </a>
+  ),
+};
+
+function AssistantMarkdown({ text }: { text: string }) {
+  return (
+    <div className="prose-chat">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+        {text}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 export function MessageBubble({ message }: Props) {
   if (message.role === 'user') {
     return (
-      <div
-        className="animate-fade-in"
-        style={{
-          display: 'flex',
-          justifyContent: 'flex-end',
-          padding: '0 0 0.25rem',
-        }}
-      >
-        <div
-          style={{
-            background: 'var(--color-user-bubble)',
-            color: 'var(--color-user-bubble-text)',
-            borderRadius: '18px 18px 4px 18px',
-            padding: '0.65rem 1rem',
-            maxWidth: '75%',
-            fontSize: '0.9375rem',
-            lineHeight: 1.55,
-            wordBreak: 'break-word',
-          }}
-        >
-          {message.parts.map((part, i) => {
-            if (part.type === 'text') {
-              return <span key={i}>{part.text}</span>;
-            }
-            return null;
-          })}
+      <div className="animate-fade-in flex justify-end pb-1">
+        <div className="max-w-[75%] break-words rounded-[18px_18px_4px_18px] bg-user-bubble px-4 py-2.5 text-[0.9375rem] leading-relaxed text-user-bubble-text">
+          {message.parts.map((part, i) =>
+            part.type === 'text' ? <span key={i}>{part.text}</span> : null,
+          )}
         </div>
       </div>
     );
   }
 
-  // Assistant message
+  // Assistant message — text and product sections render in part order.
   const hasParts = message.parts && message.parts.length > 0;
 
   return (
-    <div
-      className="animate-fade-in"
-      style={{
-        display: 'flex',
-        gap: '0.65rem',
-        padding: '0 0 0.5rem',
-        alignItems: 'flex-start',
-      }}
-    >
+    <div className="animate-fade-in flex items-start gap-2.5 pb-2">
       <AssistantAvatar />
-      <div style={{ flex: 1, minWidth: 0 }}>
-        {hasParts ? (
-          message.parts.map((part, i) => {
-            if (part.type === 'text') {
-              return part.text ? (
-                <div key={i} className="prose-chat">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {part.text}
-                  </ReactMarkdown>
-                </div>
-              ) : null;
-            }
+      <div className="min-w-0 flex-1">
+        {hasParts
+          ? message.parts.map((part, i) => {
+              if (part.type === 'text') {
+                return part.text ? <AssistantMarkdown key={i} text={part.text} /> : null;
+              }
 
-            if (isProductToolPart(part)) {
-              return (
-                <ProductGrid
-                  key={i}
-                  state={part.state}
-                  output={part.state === 'output-available' ? (part.output as ToolOutput) : undefined}
-                  errorText={part.state === 'output-error' ? part.errorText : undefined}
-                  toolName={part.type}
-                />
-              );
-            }
+              if (isProductToolPart(part)) {
+                return (
+                  <ProductSection
+                    key={i}
+                    state={part.state}
+                    output={
+                      part.state === 'output-available'
+                        ? (part.output as ToolOutput)
+                        : undefined
+                    }
+                    errorText={part.state === 'output-error' ? part.errorText : undefined}
+                    toolName={part.type}
+                  />
+                );
+              }
 
-            return null;
-          })
-        ) : (
-          // Fallback for messages without parts (shouldn't happen with v5 but defensive)
-          <div className="prose-chat">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {''}
-            </ReactMarkdown>
-          </div>
-        )}
+              return null;
+            })
+          : null}
       </div>
     </div>
   );

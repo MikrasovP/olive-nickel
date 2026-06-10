@@ -109,14 +109,16 @@ export default function App() {
 
   const handleFirstMessage = useCallback(
     (newThreadId: string) => {
-      // The thread exists server-side as soon as ChatPane reports it, so the
-      // list can refresh immediately; the title rename lands via the
-      // onResponseComplete refetch. No remount: chatKey stays untouched.
+      // ChatPane generated the id and is about to send its first message.
+      // Reflect it in state + URL immediately so a refresh resumes the thread.
+      // We deliberately do NOT refetch the list here: the backend excludes
+      // empty threads, so the thread won't appear until its first response
+      // persists — that refresh is handled by onResponseComplete (onFinish).
+      // No remount: chatKey stays untouched.
       setActiveId(newThreadId);
       setThreadIdInUrl(newThreadId);
-      void loadConversations();
     },
-    [loadConversations],
+    [],
   );
 
   const handleResponseComplete = useCallback(() => {
@@ -128,19 +130,9 @@ export default function App() {
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        height: '100vh',
-        overflow: 'hidden',
-        background: 'var(--color-bg)',
-      }}
-    >
+    <div className="flex h-screen overflow-hidden bg-bg">
       {/* Desktop sidebar */}
-      <div
-        className="sidebar-desktop"
-        style={{ height: '100%', flexShrink: 0 }}
-      >
+      <div className="h-full shrink-0 [@media(max-width:768px)]:hidden">
         <Sidebar
           conversations={conversations}
           activeId={activeId}
@@ -153,75 +145,24 @@ export default function App() {
       </div>
 
       {/* Main content */}
-      <main
-        style={{
-          flex: 1,
-          display: 'flex',
-          flexDirection: 'column',
-          minWidth: 0,
-          height: '100vh',
-          overflow: 'hidden',
-        }}
-      >
+      <main className="flex h-screen min-w-0 flex-1 flex-col overflow-hidden">
         {/* Mobile header bar */}
-        <div
-          className="mobile-header"
-          style={{
-            display: 'none',
-            alignItems: 'center',
-            padding: '0.75rem 1rem',
-            borderBottom: '1px solid var(--color-border)',
-            background: 'var(--color-surface)',
-            gap: '0.75rem',
-            flexShrink: 0,
-          }}
-        >
+        <div className="hidden shrink-0 items-center gap-3 border-b border-border bg-surface px-4 py-3 [@media(max-width:768px)]:flex">
           <button
             onClick={() => setSidebarOpen(v => !v)}
             aria-label="Open sidebar"
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              color: 'var(--color-text-muted)',
-              display: 'flex',
-              padding: '4px',
-            }}
+            className="flex p-1 text-muted"
           >
             <Menu size={20} />
           </button>
-          <span
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: '1rem',
-              fontWeight: 700,
-              color: 'var(--color-text)',
-            }}
-          >
-            Shopwise
-          </span>
+          <span className="font-display text-base font-bold text-text">Shopwise</span>
         </div>
 
         {/* Chat pane */}
-        <div style={{ flex: 1, overflow: 'hidden' }}>
+        <div className="min-h-0 flex-1 overflow-hidden">
           {loadingMessages ? (
-            <div
-              style={{
-                height: '100%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <div
-                className="animate-pulse-subtle"
-                style={{
-                  width: '28px',
-                  height: '28px',
-                  borderRadius: '50%',
-                  background: 'var(--color-border)',
-                }}
-              />
+            <div className="flex h-full items-center justify-center">
+              <div className="animate-pulse-subtle h-7 w-7 rounded-full bg-border" />
             </div>
           ) : (
             <ChatPane
@@ -240,22 +181,9 @@ export default function App() {
         <>
           <div
             onClick={() => setSidebarOpen(false)}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(0,0,0,0.4)',
-              zIndex: 40,
-            }}
+            className="fixed inset-0 z-40 bg-black/40"
           />
-          <div
-            style={{
-              position: 'fixed',
-              left: 0,
-              top: 0,
-              bottom: 0,
-              zIndex: 50,
-            }}
-          >
+          <div className="fixed inset-y-0 left-0 z-50">
             <Sidebar
               conversations={conversations}
               activeId={activeId}
@@ -268,14 +196,6 @@ export default function App() {
           </div>
         </>
       )}
-
-      {/* Responsive styles */}
-      <style>{`
-        @media (max-width: 768px) {
-          .sidebar-desktop { display: none !important; }
-          .mobile-header { display: flex !important; }
-        }
-      `}</style>
     </div>
   );
 }

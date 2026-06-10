@@ -1,267 +1,163 @@
-import { useState } from 'react';
-import { ProductGrid } from './ProductGrid';
-import type { ToolOutput } from '../types';
+import { ProductSection } from './ProductSection';
+import type { ProductSummary, ToolOutput } from '../types';
 
-const FIXTURE_OUTPUT: ToolOutput = {
-  products: [
-    {
-      id: 4,
-      title: 'Red Lipstick',
-      description:
-        'The Red Lipstick is a classic and bold choice for adding a pop of color to your lips. With a creamy and pigmented formula, it provides a vibrant and long-lasting finish.',
-      price: 12.99,
-      thumbnail:
-        'https://cdn.dummyjson.com/product-images/beauty/red-lipstick/thumbnail.webp',
-      rating: 4.36,
-      discountPercentage: 19.03,
-      category: 'beauty',
-    },
-    {
-      id: 78,
-      title: 'Apple MacBook Pro 14 Inch Space Grey',
-      description:
-        "The MacBook Pro 14 Inch in Space Grey is a powerful and sleek laptop, featuring Apple's M1 Pro chip for exceptional performance and a stunning Liquid Retina XDR display.",
-      price: 1999.99,
-      thumbnail:
-        'https://cdn.dummyjson.com/product-images/laptops/apple-macbook-pro-14-inch-space-grey/thumbnail.webp',
-      rating: 3.65,
-      discountPercentage: 9.25,
-      category: 'laptops',
-    },
-    {
-      id: 101,
-      title: 'Apple AirPods Max Silver',
-      description:
-        'The Apple AirPods Max in Silver are premium over-ear headphones with high-fidelity audio, active noise cancellation, and a luxurious design.',
-      price: 549.99,
-      thumbnail:
-        'https://cdn.dummyjson.com/product-images/mobile-accessories/apple-airpods-max-silver/thumbnail.webp',
-      rating: 3.47,
-      discountPercentage: 13.78,
-      category: 'mobile-accessories',
-    },
-  ],
+const BASE_PRODUCTS: ProductSummary[] = [
+  {
+    id: 4,
+    title: 'Red Lipstick',
+    description:
+      'A classic, bold choice for a pop of color. Creamy, pigmented formula with a vibrant, long-lasting finish.',
+    price: 12.99,
+    thumbnail: 'https://cdn.dummyjson.com/product-images/beauty/red-lipstick/thumbnail.webp',
+    rating: 4.36,
+    discountPercentage: 19.03,
+    category: 'beauty',
+  },
+  {
+    id: 78,
+    title: 'Apple MacBook Pro 14 Inch Space Grey',
+    description:
+      "Powerful and sleek, with Apple's M1 Pro chip for exceptional performance and a Liquid Retina XDR display.",
+    price: 1999.99,
+    thumbnail:
+      'https://cdn.dummyjson.com/product-images/laptops/apple-macbook-pro-14-inch-space-grey/thumbnail.webp',
+    rating: 3.65,
+    discountPercentage: 9.25,
+    category: 'laptops',
+  },
+  {
+    id: 101,
+    title: 'Apple AirPods Max Silver',
+    description:
+      'Premium over-ear headphones with high-fidelity audio, active noise cancellation, and a luxurious design.',
+    price: 549.99,
+    thumbnail:
+      'https://cdn.dummyjson.com/product-images/mobile-accessories/apple-airpods-max-silver/thumbnail.webp',
+    rating: 3.47,
+    discountPercentage: 13.78,
+    category: 'mobile-accessories',
+  },
+];
+
+// 3-item section fixture.
+const FIXTURE_SMALL: ToolOutput = {
+  products: BASE_PRODUCTS,
   totalAvailable: 3,
-  appliedFilters: {},
+  appliedFilters: { query: 'lipstick' },
   hint: 'Showing featured products matching your search',
 };
 
-export function WidgetPreview() {
-  const [showSkeleton, setShowSkeleton] = useState(false);
+// 12-item section fixture (derive variants from the base set so the carousel
+// scrolls and arrows engage). totalAvailable > shown to exercise "showing N of M".
+const TWELVE: ProductSummary[] = Array.from({ length: 12 }, (_, i) => {
+  const base = BASE_PRODUCTS[i % BASE_PRODUCTS.length];
+  return {
+    ...base,
+    id: 1000 + i,
+    title: `${base.title} (${i + 1})`,
+    price: Math.round((base.price * (1 + i * 0.05)) * 100) / 100,
+    rating: Math.max(1, Math.min(5, base.rating + ((i % 5) - 2) * 0.2)),
+    category: 'laptops',
+  };
+});
 
+const FIXTURE_LARGE: ToolOutput = {
+  products: TWELVE,
+  totalAvailable: 42,
+  appliedFilters: { category: 'laptops', sortBy: 'price', order: 'asc', maxPrice: 2500 },
+};
+
+function SimulatedMessage({ text, children }: { text?: string; children: React.ReactNode }) {
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background: 'var(--color-bg)',
-        padding: '2rem',
-        fontFamily: 'var(--font-sans)',
-      }}
-    >
-      <div style={{ maxWidth: '900px', margin: '0 auto' }}>
+    <div className="rounded-card border border-border bg-surface p-5">
+      <div className="flex gap-2.5">
+        <div className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent">
+          <span className="text-[11px] font-bold text-white">S</span>
+        </div>
+        <div className="min-w-0 flex-1">
+          {text && (
+            <p className="prose-chat m-0 mb-1 text-[0.9375rem] leading-relaxed text-text">
+              {text}
+            </p>
+          )}
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Label({ children, error }: { children: React.ReactNode; error?: boolean }) {
+  return (
+    <div className="mb-3">
+      <code
+        className={`rounded border border-border bg-surface-subtle px-2 py-0.5 text-[0.8rem] ${
+          error ? 'text-[#c0392b]' : 'text-accent'
+        }`}
+      >
+        {children}
+      </code>
+    </div>
+  );
+}
+
+export function WidgetPreview() {
+  return (
+    <div className="min-h-screen bg-bg p-8 font-sans">
+      <div className="mx-auto max-w-[900px]">
         {/* Header */}
-        <div style={{ marginBottom: '2rem' }}>
-          <div
-            style={{
-              display: 'inline-block',
-              background: '#fff3cd',
-              color: '#856404',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              padding: '3px 10px',
-              borderRadius: '100px',
-              border: '1px solid #ffd466',
-              marginBottom: '0.75rem',
-              letterSpacing: '0.06em',
-              textTransform: 'uppercase',
-            }}
-          >
+        <div className="mb-8">
+          <div className="mb-3 inline-block rounded-full border border-[#ffd466] bg-[#fff3cd] px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-[#856404]">
             DEV ONLY — Widget Preview
           </div>
-          <h1
-            style={{
-              fontFamily: 'var(--font-display)',
-              fontSize: '1.75rem',
-              fontWeight: 700,
-              color: 'var(--color-text)',
-              margin: '0 0 0.4rem',
-              letterSpacing: '-0.02em',
-            }}
-          >
-            ProductGrid Component Preview
+          <h1 className="m-0 mb-1.5 font-display text-[1.75rem] font-bold tracking-tight text-text">
+            Product Carousel Preview
           </h1>
-          <p style={{ color: 'var(--color-text-muted)', fontSize: '0.9rem', margin: 0 }}>
-            Preview product card widgets with fixture data. Toggle skeleton state below.
+          <p className="m-0 text-[0.9rem] text-muted">
+            Carousel sections rendered with fixture data — small (3 items), large
+            (12 items, scrolls), and the loading skeleton.
           </p>
         </div>
 
-        {/* Controls */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            padding: '0.75rem 1rem',
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            borderRadius: '10px',
-            marginBottom: '1.5rem',
-          }}
-        >
-          <span style={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-muted)' }}>
-            State:
-          </span>
-          <button
-            onClick={() => setShowSkeleton(false)}
-            style={{
-              padding: '0.35rem 0.75rem',
-              borderRadius: '6px',
-              border: '1px solid',
-              borderColor: !showSkeleton ? 'var(--color-accent)' : 'var(--color-border)',
-              background: !showSkeleton ? 'var(--color-accent-light)' : 'transparent',
-              color: !showSkeleton ? 'var(--color-accent)' : 'var(--color-text-muted)',
-              cursor: 'pointer',
-              fontSize: '0.8rem',
-              fontWeight: 500,
-              transition: 'all 0.12s',
-            }}
-          >
-            output-available
-          </button>
-          <button
-            onClick={() => setShowSkeleton(true)}
-            style={{
-              padding: '0.35rem 0.75rem',
-              borderRadius: '6px',
-              border: '1px solid',
-              borderColor: showSkeleton ? 'var(--color-accent)' : 'var(--color-border)',
-              background: showSkeleton ? 'var(--color-accent-light)' : 'transparent',
-              color: showSkeleton ? 'var(--color-accent)' : 'var(--color-text-muted)',
-              cursor: 'pointer',
-              fontSize: '0.8rem',
-              fontWeight: 500,
-              transition: 'all 0.12s',
-            }}
-          >
-            input-streaming (skeleton)
-          </button>
-        </div>
-
-        {/* Section: tool-searchProducts */}
-        <section style={{ marginBottom: '2.5rem' }}>
-          <div style={{ marginBottom: '0.75rem' }}>
-            <code
-              style={{
-                fontSize: '0.8rem',
-                background: 'var(--color-surface-subtle)',
-                border: '1px solid var(--color-border)',
-                padding: '2px 8px',
-                borderRadius: '4px',
-                color: 'var(--color-accent)',
-              }}
-            >
-              tool-searchProducts
-            </code>
-          </div>
-
-          <div
-            style={{
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              borderRadius: '12px',
-              padding: '1.25rem',
-            }}
-          >
-            {/* Simulated assistant message */}
-            <div style={{ display: 'flex', gap: '0.65rem' }}>
-              <div
-                style={{
-                  width: '26px',
-                  height: '26px',
-                  borderRadius: '50%',
-                  background: 'var(--color-accent)',
-                  flexShrink: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  marginTop: '2px',
-                }}
-              >
-                <span style={{ fontSize: '11px', color: '#fff', fontWeight: 700 }}>S</span>
-              </div>
-              <div style={{ flex: 1 }}>
-                <p className="prose-chat" style={{ margin: '0 0 0.25rem', fontSize: '0.9375rem', lineHeight: 1.7, color: 'var(--color-text)' }}>
-                  Here are some great options I found for you:
-                </p>
-                <ProductGrid
-                  state={showSkeleton ? 'input-streaming' : 'output-available'}
-                  output={!showSkeleton ? FIXTURE_OUTPUT : undefined}
-                />
-              </div>
-            </div>
-          </div>
+        {/* Section: small carousel (3 items) */}
+        <section className="mb-10">
+          <Label>tool-searchProducts · 3 items</Label>
+          <SimulatedMessage text="Here are some great options I found for you:">
+            <ProductSection state="output-available" output={FIXTURE_SMALL} />
+          </SimulatedMessage>
         </section>
 
-        {/* Section: error state */}
-        <section style={{ marginBottom: '2.5rem' }}>
-          <div style={{ marginBottom: '0.75rem' }}>
-            <code
-              style={{
-                fontSize: '0.8rem',
-                background: 'var(--color-surface-subtle)',
-                border: '1px solid var(--color-border)',
-                padding: '2px 8px',
-                borderRadius: '4px',
-                color: '#c0392b',
-              }}
-            >
-              output-error
-            </code>
-          </div>
-          <div
-            style={{
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              borderRadius: '12px',
-              padding: '1.25rem',
-            }}
-          >
-            <div style={{ display: 'flex', gap: '0.65rem' }}>
-              <div
-                style={{
-                  width: '26px',
-                  height: '26px',
-                  borderRadius: '50%',
-                  background: 'var(--color-accent)',
-                  flexShrink: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <span style={{ fontSize: '11px', color: '#fff', fontWeight: 700 }}>S</span>
-              </div>
-              <div style={{ flex: 1 }}>
-                <ProductGrid
-                  state="output-error"
-                  errorText="Failed to reach product search API."
-                />
-              </div>
-            </div>
-          </div>
+        {/* Section: large carousel (12 items, scrollable) */}
+        <section className="mb-10">
+          <Label>tool-browseCategory · 12 items (hover to reveal arrows)</Label>
+          <SimulatedMessage text="I found a wide range of laptops sorted by price:">
+            <ProductSection state="output-available" output={FIXTURE_LARGE} />
+          </SimulatedMessage>
+        </section>
+
+        {/* Section: skeleton */}
+        <section className="mb-10">
+          <Label>input-streaming (skeleton)</Label>
+          <SimulatedMessage>
+            <ProductSection state="input-streaming" />
+          </SimulatedMessage>
+        </section>
+
+        {/* Section: error */}
+        <section className="mb-10">
+          <Label error>output-error</Label>
+          <SimulatedMessage>
+            <ProductSection
+              state="output-error"
+              errorText="Failed to reach product search API."
+            />
+          </SimulatedMessage>
         </section>
 
         {/* Back link */}
         <a
           href="/"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.3rem',
-            fontSize: '0.875rem',
-            color: 'var(--color-accent)',
-            textDecoration: 'none',
-          }}
+          className="inline-flex items-center gap-1.5 text-[0.875rem] font-medium text-accent hover:underline"
         >
           ← Back to app
         </a>

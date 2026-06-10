@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import type { UIMessage } from 'ai';
-import { Send, Square, RotateCcw, AlertCircle } from 'lucide-react';
+import { Send, Square, RotateCcw, AlertCircle, ArrowDown } from 'lucide-react';
 import { MessageBubble } from './MessageBubble';
+import { useStickToBottom } from '../hooks/useStickToBottom';
 
 const SUGGESTIONS = [
   'Show me budget laptops under $500',
@@ -12,82 +13,32 @@ const SUGGESTIONS = [
   'Something nice for my kitchen',
 ];
 
+// ── Empty state ──────────────────────────────────────────────────────────────
+
 interface EmptyStateProps {
   onSuggestion: (text: string) => void;
 }
 
 function EmptyState({ onSuggestion }: EmptyStateProps) {
   return (
-    <div
-      style={{
-        flex: 1,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '2rem 1.5rem',
-        gap: '1.5rem',
-      }}
-    >
-      <div style={{ textAlign: 'center' }}>
-        <h1
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontSize: 'clamp(1.75rem, 4vw, 2.5rem)',
-            fontWeight: 700,
-            color: 'var(--color-text)',
-            margin: '0 0 0.4rem',
-            letterSpacing: '-0.02em',
-            lineHeight: 1.15,
-          }}
-        >
+    <div className="flex flex-1 flex-col items-center justify-center gap-6 px-6 py-8">
+      <div className="text-center">
+        <h1 className="m-0 mb-1.5 font-display text-[clamp(1.75rem,4vw,2.5rem)] font-bold leading-tight tracking-tight text-text">
           Shopwise
         </h1>
-        <p
-          style={{
-            fontSize: '0.9375rem',
-            color: 'var(--color-text-muted)',
-            margin: 0,
-          }}
-        >
+        <p className="m-0 text-[0.9375rem] text-muted">
           Your AI shopping assistant — ask anything, find the perfect product.
         </p>
       </div>
 
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '0.5rem',
-          justifyContent: 'center',
-          maxWidth: '520px',
-        }}
-      >
+      <div className="flex max-w-[520px] flex-wrap justify-center gap-2">
         {SUGGESTIONS.map((s) => (
           <button
             key={s}
             onClick={() => onSuggestion(s)}
-            style={{
-              background: 'var(--color-surface)',
-              border: '1px solid var(--color-border)',
-              borderRadius: '100px',
-              padding: '0.45rem 1rem',
-              fontSize: '0.85rem',
-              color: 'var(--color-text-muted)',
-              cursor: 'pointer',
-              transition: 'all 0.15s ease',
-              lineHeight: 1.4,
-            }}
-            onMouseEnter={e => {
-              e.currentTarget.style.borderColor = 'var(--color-accent)';
-              e.currentTarget.style.color = 'var(--color-accent)';
-              e.currentTarget.style.background = 'var(--color-accent-light)';
-            }}
-            onMouseLeave={e => {
-              e.currentTarget.style.borderColor = 'var(--color-border)';
-              e.currentTarget.style.color = 'var(--color-text-muted)';
-              e.currentTarget.style.background = 'var(--color-surface)';
-            }}
+            className="rounded-full border border-border bg-surface px-4 py-1.5 text-[0.85rem] leading-snug text-muted
+                       transition-colors duration-150
+                       hover:border-accent hover:bg-accent-light hover:text-accent"
           >
             {s}
           </button>
@@ -96,6 +47,139 @@ function EmptyState({ onSuggestion }: EmptyStateProps) {
     </div>
   );
 }
+
+// ── Error banner (Task G) ────────────────────────────────────────────────────
+
+interface ErrorBannerProps {
+  message: string;
+  onRetry: () => void;
+}
+
+function ErrorBanner({ message, onRetry }: ErrorBannerProps) {
+  return (
+    <div className="mx-auto mb-2 w-full max-w-[768px] px-6">
+      <div className="flex items-center gap-2 rounded-lg border border-[#fecaca] bg-[#fef2f2] px-3.5 py-2.5 text-[0.85rem] text-[#c0392b]">
+        <AlertCircle size={14} className="shrink-0" />
+        <span className="flex-1">{message}</span>
+        <button
+          onClick={onRetry}
+          className="flex shrink-0 items-center gap-1 text-[0.8rem] font-medium text-[#c0392b]"
+        >
+          <RotateCcw size={12} />
+          Retry
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ── New-response pill (Task B) ───────────────────────────────────────────────
+
+interface NewResponsePillProps {
+  onClick: () => void;
+}
+
+function NewResponsePill({ onClick }: NewResponsePillProps) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-2 z-20 flex justify-center">
+      <button
+        type="button"
+        onClick={onClick}
+        data-testid="new-response-pill"
+        className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-border bg-surface py-1.5 pl-3 pr-3.5
+                   text-[0.8rem] font-medium text-text shadow-[0_4px_16px_rgba(0,0,0,0.12)]
+                   transition-colors hover:border-border-strong"
+      >
+        <span className="relative flex">
+          <ArrowDown size={14} className="text-accent" />
+          <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-accent" />
+        </span>
+        New response
+      </button>
+    </div>
+  );
+}
+
+// ── Composer ─────────────────────────────────────────────────────────────────
+
+interface ComposerProps {
+  input: string;
+  onInputChange: (value: string) => void;
+  onSend: () => void;
+  onStop: () => void;
+  isStreaming: boolean;
+}
+
+function Composer({ input, onInputChange, onSend, onStop, isStreaming }: ComposerProps) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    }
+  }, [input]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      onSend();
+    }
+  };
+
+  const canSend = !!input.trim() && !isStreaming;
+
+  return (
+    <div className="mx-auto w-full max-w-[768px] shrink-0 px-6 pb-6">
+      <div
+        className="flex items-end gap-2 rounded-2xl border border-border bg-surface py-2.5 pl-4 pr-2.5
+                   shadow-[0_1px_4px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-150
+                   focus-within:border-border-strong focus-within:shadow-[0_2px_8px_rgba(0,0,0,0.07)]"
+      >
+        <textarea
+          ref={textareaRef}
+          value={input}
+          onChange={(e) => onInputChange(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="Ask about any product…"
+          rows={1}
+          disabled={isStreaming}
+          className="max-h-40 flex-1 resize-none border-none bg-transparent py-1 text-[0.9375rem] leading-relaxed text-text outline-none
+                     placeholder:text-faint"
+        />
+        {isStreaming ? (
+          <button
+            onClick={onStop}
+            title="Stop generating"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border-[1.5px] border-border-strong bg-surface text-muted"
+          >
+            <Square size={14} fill="currentColor" />
+          </button>
+        ) : (
+          <button
+            onClick={onSend}
+            disabled={!canSend}
+            title="Send"
+            className={[
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border-none transition-colors duration-150',
+              canSend
+                ? 'cursor-pointer bg-accent text-white hover:bg-accent-hover'
+                : 'cursor-default bg-surface-subtle text-faint',
+            ].join(' ')}
+          >
+            <Send size={15} />
+          </button>
+        )}
+      </div>
+      <p className="mt-1.5 text-center text-[0.72rem] text-faint">
+        Shopwise can make mistakes. Verify prices before purchasing.
+      </p>
+    </div>
+  );
+}
+
+// ── ChatPane ─────────────────────────────────────────────────────────────────
 
 interface ChatPaneProps {
   threadId: string | null;
@@ -111,17 +195,15 @@ export function ChatPane({
   onResponseComplete,
 }: ChatPaneProps) {
   const [input, setInput] = useState('');
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const onResponseCompleteRef = useRef(onResponseComplete);
-  const pendingCreateRef = useRef(false);
-
-  // Keep ref updated
   onResponseCompleteRef.current = onResponseComplete;
 
-  // The threadId used for requests lives in a ref so the transport can read
-  // the value current at send time. This lets the first message of a new
-  // conversation go out immediately after the thread is created, without
+  const { scrollRef, hasNewContent, scrollToBottom, onContentChange } =
+    useStickToBottom<HTMLDivElement>();
+
+  // The threadId used for requests lives in a ref so the transport can read the
+  // value current at send time. This lets the first message of a new
+  // conversation go out immediately after the id is generated, without
   // recreating the chat instance (which would drop the in-flight stream).
   const threadIdRef = useRef<string | null>(threadId);
   useEffect(() => {
@@ -147,265 +229,85 @@ export function ChatPane({
     },
   });
 
-  // Auto-scroll on new messages
+  // Pin to bottom on content change only when the user is already there.
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages]);
-
-  // Auto-resize textarea
-  useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 160)}px`;
-    }
-  }, [input]);
+    onContentChange();
+  }, [messages, onContentChange]);
 
   const isStreaming = status === 'submitted' || status === 'streaming';
 
-  const handleSend = useCallback(async (text?: string) => {
-    const value = (text ?? input).trim();
-    if (!value || isStreaming) return;
+  const handleSend = useCallback(
+    async (text?: string) => {
+      const value = (text ?? input).trim();
+      if (!value || isStreaming) return;
 
-    if (!text) setInput('');
+      if (!text) setInput('');
 
-    if (!threadIdRef.current) {
-      // First message of a new conversation: create the thread, then send
-      // in the same flow — no remount, no message relay.
-      if (pendingCreateRef.current) return;
-      pendingCreateRef.current = true;
-      try {
-        const res = await fetch('/api/conversations', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({}),
-        });
-        if (!res.ok) throw new Error('Failed to create conversation');
-        const data = await res.json() as { conversation: { id: string; title: string } };
-        threadIdRef.current = data.conversation.id;
-        onFirstMessage?.(data.conversation.id);
-      } catch (err) {
-        console.error('Failed to create conversation:', err);
-        return;
-      } finally {
-        pendingCreateRef.current = false;
+      if (!threadIdRef.current) {
+        // First message of a new conversation: generate the id client-side,
+        // surface it (URL + list refresh), then send in the same flow.
+        // POST /chat creates the thread server-side from this id. No remount.
+        const newId = crypto.randomUUID();
+        threadIdRef.current = newId;
+        onFirstMessage?.(newId);
       }
-    }
 
-    await sendMessage({ text: value });
-  }, [input, isStreaming, sendMessage, onFirstMessage]);
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      void handleSend();
-    }
-  };
+      await sendMessage({ text: value });
+    },
+    [input, isStreaming, sendMessage, onFirstMessage],
+  );
 
   const isEmpty = messages.length === 0;
 
+  // Show the pill only when NEW content arrived while the user was scrolled up.
+  const showPill = !isEmpty && hasNewContent;
+
+  // Prefer the server-provided, user-readable error text (Task G).
+  const errorMessage =
+    error?.message?.trim() || 'Something went wrong. Please try again.';
+
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        background: 'var(--color-bg)',
-      }}
-    >
-      {/* Messages area */}
-      <div
-        style={{
-          flex: 1,
-          overflowY: 'auto',
-          overflowX: 'hidden',
-          display: 'flex',
-          flexDirection: 'column',
-          scrollbarWidth: 'thin',
-          scrollbarColor: 'var(--color-border-strong) transparent',
-        }}
-      >
-        {isEmpty ? (
-          <EmptyState onSuggestion={(s) => void handleSend(s)} />
-        ) : (
-          <div
-            style={{
-              maxWidth: '768px',
-              width: '100%',
-              margin: '0 auto',
-              padding: '1.5rem 1.5rem 0.5rem',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '1.25rem',
-            }}
-          >
-            {messages.map((msg) => (
-              <MessageBubble key={msg.id} message={msg} />
-            ))}
-            <div ref={messagesEndRef} style={{ height: '1px' }} />
-          </div>
-        )}
-      </div>
-
-      {/* Error banner */}
-      {error && (
+    <div className="flex h-full flex-col bg-bg">
+      {/* Messages area + pill overlay */}
+      <div className="relative min-h-0 flex-1">
         <div
-          style={{
-            maxWidth: '768px',
-            width: '100%',
-            margin: '0 auto 0.5rem',
-            padding: '0 1.5rem',
-          }}
+          ref={scrollRef}
+          className="flex h-full flex-col overflow-y-auto overflow-x-hidden"
         >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              padding: '0.6rem 0.9rem',
-              background: '#fef2f2',
-              border: '1px solid #fecaca',
-              borderRadius: '8px',
-              fontSize: '0.85rem',
-              color: '#c0392b',
-            }}
-          >
-            <AlertCircle size={14} style={{ flexShrink: 0 }} />
-            <span style={{ flex: 1 }}>Something went wrong. Please try again.</span>
-            <button
-              onClick={() => {
-                clearError();
-                void regenerate();
-              }}
-              style={{
-                background: 'none',
-                border: 'none',
-                padding: '0',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.25rem',
-                color: '#c0392b',
-                fontSize: '0.8rem',
-                fontWeight: 500,
-              }}
-            >
-              <RotateCcw size={12} />
-              Retry
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Input area */}
-      <div
-        style={{
-          flexShrink: 0,
-          padding: '0 1.5rem 1.5rem',
-          maxWidth: '768px',
-          width: '100%',
-          margin: '0 auto',
-        }}
-      >
-        <div
-          style={{
-            background: 'var(--color-surface)',
-            border: '1px solid var(--color-border)',
-            borderRadius: '16px',
-            padding: '0.6rem 0.6rem 0.6rem 1rem',
-            display: 'flex',
-            alignItems: 'flex-end',
-            gap: '0.5rem',
-            boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
-            transition: 'border-color 0.15s, box-shadow 0.15s',
-          }}
-          onFocusCapture={e => {
-            e.currentTarget.style.borderColor = 'var(--color-border-strong)';
-            e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.07)';
-          }}
-          onBlurCapture={e => {
-            e.currentTarget.style.borderColor = 'var(--color-border)';
-            e.currentTarget.style.boxShadow = '0 1px 4px rgba(0,0,0,0.04)';
-          }}
-        >
-          <textarea
-            ref={textareaRef}
-            value={input}
-            onChange={e => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Ask about any product…"
-            rows={1}
-            disabled={isStreaming}
-            style={{
-              flex: 1,
-              border: 'none',
-              outline: 'none',
-              resize: 'none',
-              background: 'transparent',
-              fontSize: '0.9375rem',
-              color: 'var(--color-text)',
-              fontFamily: 'inherit',
-              lineHeight: 1.55,
-              padding: '0.3rem 0',
-              maxHeight: '160px',
-              overflowY: 'auto',
-              scrollbarWidth: 'thin',
-            }}
-          />
-          {isStreaming ? (
-            <button
-              onClick={() => void stop()}
-              title="Stop generating"
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '10px',
-                border: '1.5px solid var(--color-border-strong)',
-                background: 'var(--color-surface)',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                color: 'var(--color-text-muted)',
-              }}
-            >
-              <Square size={14} fill="currentColor" />
-            </button>
+          {isEmpty ? (
+            <EmptyState onSuggestion={(s) => void handleSend(s)} />
           ) : (
-            <button
-              onClick={() => void handleSend()}
-              disabled={!input.trim() || isStreaming}
-              title="Send"
-              style={{
-                width: '36px',
-                height: '36px',
-                borderRadius: '10px',
-                border: 'none',
-                background: input.trim() ? 'var(--color-accent)' : 'var(--color-surface-subtle)',
-                cursor: input.trim() ? 'pointer' : 'default',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                color: input.trim() ? '#fff' : 'var(--color-text-faint)',
-                transition: 'background 0.15s, color 0.15s',
-              }}
-            >
-              <Send size={15} />
-            </button>
+            <div className="mx-auto flex w-full max-w-[768px] flex-col gap-5 px-6 pb-2 pt-6">
+              {messages.map((msg) => (
+                <MessageBubble key={msg.id} message={msg} />
+              ))}
+              <div className="h-px" />
+            </div>
           )}
         </div>
-        <p
-          style={{
-            textAlign: 'center',
-            fontSize: '0.72rem',
-            color: 'var(--color-text-faint)',
-            margin: '0.4rem 0 0',
-          }}
-        >
-          Shopwise can make mistakes. Verify prices before purchasing.
-        </p>
+
+        {showPill && <NewResponsePill onClick={scrollToBottom} />}
       </div>
+
+      {/* Error banner (server-provided text when available) */}
+      {error && (
+        <ErrorBanner
+          message={errorMessage}
+          onRetry={() => {
+            clearError();
+            void regenerate();
+          }}
+        />
+      )}
+
+      {/* Composer */}
+      <Composer
+        input={input}
+        onInputChange={setInput}
+        onSend={() => void handleSend()}
+        onStop={() => void stop()}
+        isStreaming={isStreaming}
+      />
     </div>
   );
 }
