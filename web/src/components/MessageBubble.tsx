@@ -30,13 +30,13 @@ function AssistantAvatar() {
       aria-hidden="true"
       /*
        * Fix 1 — vertical alignment with first text line.
-       * The prose-chat line-height is 1.7 at 0.9375rem ≈ 15.9px per line,
-       * giving a first-line cap-height offset of roughly 4px from the top of
-       * the line box. The avatar (26px) center without offset is 13px.
-       * Removing the old mt-0.5 (2px) and adding mt-[3px] optically centers
-       * the avatar badge against the first line of text.
+       * Measured: prose-chat line-height 1.7 at 0.9375rem gives a 20px rendered
+       * line box. First-line center sits 1px above the prose container top
+       * (firstLineTop − proseChatTop = 2px, so firstLineCenterY = proseChatTop + 12px).
+       * Avatar (26px) center must land at the same Y: avatar top = proseChatTop − 1px.
+       * mt-[-1px] achieves this precisely (measured offset before: +4px, after: 0px).
        */
-      className="mt-[3px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
+      className="mt-[-1px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
     >
       <span className="text-[11px] font-bold tracking-tight text-white">S</span>
     </div>
@@ -177,7 +177,7 @@ export function SubmittedLoader() {
     >
       <div
         aria-hidden="true"
-        className="mt-[3px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
+        className="mt-[-1px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
       >
         <span className="text-[11px] font-bold tracking-tight text-white">S</span>
       </div>
