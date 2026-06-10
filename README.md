@@ -157,7 +157,7 @@ UI shows its normal retry banner instead of a dead request.
 The test suite treats the deterministic shell and the probabilistic core as different
 problems:
 
-- **Unit tests (62, `npm test`)** — the deterministic shell: DummyJSON URL construction,
+- **Unit tests (64, `npm test`)** — the deterministic shell: DummyJSON URL construction,
   zod rejection of malformed API responses, local price filtering, result trimming, the
   zero-result fallback, the category enum rejecting invented slugs, and thread lifecycle
   (create/list/resume/delete) against a real in-memory LibSQL store. No network, no key,
