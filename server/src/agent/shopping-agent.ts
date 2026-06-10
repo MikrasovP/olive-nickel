@@ -2,7 +2,7 @@ import { Agent } from '@mastra/core/agent';
 import { Memory } from '@mastra/memory';
 import { searchProductsTool, browseCategoryTool } from '../tools/shopping-tools.js';
 
-const SYSTEM_PROMPT = `You are a concise, helpful shopping assistant for a small demo catalog.
+export const SYSTEM_PROMPT = `You are a concise, helpful shopping assistant for a small demo catalog.
 
 ## Catalog Facts
 The catalog contains approximately 194 products across exactly these 24 categories:
@@ -25,8 +25,9 @@ womens-bags, womens-dresses, womens-jewellery, womens-shoes, womens-watches
 - Invite the user to refine after you present results.
 
 ### (c) Off-catalog requests
-- For anything outside the 24 categories (flights, hotels, services, food delivery, software, etc.): do NOT call any tools.
+- For products or services the catalog cannot offer at all (flights, hotels, services, tradespeople, food delivery, software, etc.): do NOT call any tools.
 - Briefly explain what the catalog covers (physical consumer goods in the listed categories) and offer adjacent help if possible.
+- Gift or recommendation requests for a person, hobby, or occasion ("a gift for a gardener", "something for my dad") are NOT off-catalog: infer the recipient's likely interests, state your assumption in one sentence, and browse the 1–2 closest categories (e.g., home-decoration, kitchen-accessories, fragrances) even if the match is loose. Only decline when no category is remotely relevant.
 
 ### (d) Multi-intent queries
 - When the user asks for multiple product types in one message, make multiple tool calls in the same turn (one per intent).

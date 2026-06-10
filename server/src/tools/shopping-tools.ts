@@ -48,15 +48,26 @@ IMPORTANT RULES:
       .describe(
         'Concrete product noun(s) to search for. Examples: "lipstick", "laptop", "running shoes". Never adjectives.',
       ),
-    maxPrice: z.number().optional().describe('Maximum price filter applied locally after fetching.'),
-    minPrice: z.number().optional().describe('Minimum price filter applied locally after fetching.'),
+    // .nullish(): OpenAI emits explicit null for omitted optional params,
+    // which plain .optional() rejects — the tool would fail validation on
+    // every call that includes a null. Normalize null → undefined.
+    maxPrice: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? undefined)
+      .describe('Maximum price filter applied locally after fetching.'),
+    minPrice: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? undefined)
+      .describe('Minimum price filter applied locally after fetching.'),
     limit: z
       .number()
       .int()
       .min(1)
       .max(12)
-      .optional()
-      .default(8)
+      .nullish()
+      .transform((v) => v ?? 8)
       .describe('Number of results to return (default 8, max 12).'),
   }),
   outputSchema: z.object({
@@ -76,8 +87,9 @@ IMPORTANT RULES:
     appliedFilters: z.record(z.union([z.string(), z.number()])),
     hint: z.string().optional(),
   }),
-  execute: async ({ context }) => {
-    return searchProducts(context);
+  // Mastra 1.x passes the validated input as the first argument.
+  execute: async (input) => {
+    return searchProducts(input);
   },
 });
 
@@ -91,20 +103,35 @@ or when searchProducts returns no results.
 Available categories: ${CATEGORY_SLUGS.join(', ')}.`,
   inputSchema: z.object({
     category: CategoryEnum.describe('One of the 24 exact category slugs.'),
+    // .nullish() everywhere optional: see note in searchProducts — OpenAI
+    // sends explicit nulls, plain .optional() rejects them.
     sortBy: z
       .enum(['price', 'rating', 'title'])
-      .optional()
+      .nullish()
+      .transform((v) => v ?? undefined)
       .describe('Sort field. Use "price" with order:"asc" for budget requests.'),
-    order: z.enum(['asc', 'desc']).optional().describe('Sort direction.'),
-    maxPrice: z.number().optional().describe('Maximum price filter applied locally after fetching.'),
-    minPrice: z.number().optional().describe('Minimum price filter applied locally after fetching.'),
+    order: z
+      .enum(['asc', 'desc'])
+      .nullish()
+      .transform((v) => v ?? undefined)
+      .describe('Sort direction.'),
+    maxPrice: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? undefined)
+      .describe('Maximum price filter applied locally after fetching.'),
+    minPrice: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? undefined)
+      .describe('Minimum price filter applied locally after fetching.'),
     limit: z
       .number()
       .int()
       .min(1)
       .max(12)
-      .optional()
-      .default(8)
+      .nullish()
+      .transform((v) => v ?? 8)
       .describe('Number of results to return (default 8, max 12).'),
   }),
   outputSchema: z.object({
@@ -124,7 +151,7 @@ Available categories: ${CATEGORY_SLUGS.join(', ')}.`,
     appliedFilters: z.record(z.union([z.string(), z.number()])),
     hint: z.string().optional(),
   }),
-  execute: async ({ context }) => {
-    return browseCategory(context);
+  execute: async (input) => {
+    return browseCategory(input);
   },
 });
