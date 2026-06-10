@@ -28,8 +28,17 @@ export function ProductCarousel({ products }: ProductCarouselProps) {
     if (!el) return;
     const maxScroll = el.scrollWidth - el.clientWidth;
     const over = maxScroll > 1;
+    /*
+     * Fix 4 — use a fractional-scroll-safe epsilon AND account for padding-left.
+     * CSS padding-left on the scroller shifts the content start, which can make
+     * the browser settle at scrollLeft = paddingLeft (e.g. 4px for px-1) rather
+     * than 0 at the leftmost position. Using paddingLeft as the left threshold
+     * avoids a false canLeft=true at the leftmost snap point.
+     */
+    const paddingLeft = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+    const leftThreshold = paddingLeft + 1; // +1 for sub-pixel jitter
     setOverflowing(over);
-    setCanLeft(el.scrollLeft > 1);
+    setCanLeft(el.scrollLeft > leftThreshold);
     setCanRight(el.scrollLeft < maxScroll - 1);
   }, []);
 
@@ -111,14 +120,21 @@ function CarouselArrow({ side, disabled, onClick }: CarouselArrowProps) {
       aria-label={side === 'left' ? 'Scroll left' : 'Scroll right'}
       onClick={onClick}
       disabled={disabled}
+      /*
+       * Fix 4 — disabled:opacity-0 can lose the CSS cascade race against
+       * group-hover:opacity-100 in Tailwind v4. Replace with an explicit
+       * conditional class so opacity-0 is always applied when disabled,
+       * regardless of utility output order.
+       */
       className={[
         'absolute top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full',
         'border border-border bg-surface/95 text-muted shadow-md backdrop-blur',
         'transition-opacity duration-150',
         // Only render on hover-capable pointers; reveal on carousel hover.
         '[@media(hover:hover)]:flex',
-        'opacity-0 group-hover/carousel:opacity-100',
-        'hover:text-accent disabled:cursor-default disabled:opacity-0',
+        // When not disabled: invisible until the carousel is hovered.
+        // When disabled: always invisible (explicit class beats group-hover).
+        disabled ? 'opacity-0 pointer-events-none' : 'opacity-0 group-hover/carousel:opacity-100 hover:text-accent cursor-pointer',
         side === 'left' ? 'left-1' : 'right-1',
       ].join(' ')}
     >

@@ -3,7 +3,7 @@ import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import type { UIMessage } from 'ai';
 import { Send, Square, RotateCcw, AlertCircle, ArrowDown } from 'lucide-react';
-import { MessageBubble } from './MessageBubble';
+import { MessageBubble, SubmittedLoader } from './MessageBubble';
 import { useStickToBottom } from '../hooks/useStickToBottom';
 
 const SUGGESTIONS = [
@@ -149,7 +149,7 @@ function Composer({ input, onInputChange, onSend, onStop, isStreaming }: Compose
           placeholder="Ask about any product…"
           rows={1}
           disabled={isStreaming}
-          className="max-h-40 flex-1 resize-none border-none bg-transparent py-1 text-[0.9375rem] leading-relaxed text-text outline-none
+          className="max-h-40 flex-1 resize-none border-none bg-transparent py-1.5 text-[0.9375rem] leading-relaxed text-text outline-none
                      placeholder:text-faint"
         />
         {isStreaming ? (
@@ -282,17 +282,32 @@ export function ChatPane({
             <EmptyState onSuggestion={(s) => void handleSend(s)} />
           ) : (
             <div className="mx-auto flex w-full max-w-[768px] flex-col gap-5 px-6 pb-2 pt-6">
-              {messages.map((msg, i) => (
-                <MessageBubble
-                  key={msg.id}
-                  message={msg}
-                  // Follow-up chips only on the last message once streaming has
-                  // settled (ready/error). Older messages keep their parts in
-                  // history but never render the chips.
-                  showFollowUps={i === messages.length - 1 && !isStreaming}
-                  onFollowUp={(text) => void handleSend(text)}
-                />
-              ))}
+              {messages.map((msg, i) => {
+                const isLast = i === messages.length - 1;
+                return (
+                  <MessageBubble
+                    key={msg.id}
+                    message={msg}
+                    // Follow-up chips only on the last message once streaming has
+                    // settled (ready/error). Older messages keep their parts in
+                    // history but never render the chips.
+                    showFollowUps={isLast && !isStreaming}
+                    onFollowUp={(text) => void handleSend(text)}
+                    // Fix 3 — show the streaming dot on the last assistant
+                    // message while status === 'streaming' (not 'submitted',
+                    // which shows the SubmittedLoader below instead).
+                    showStreamingDot={
+                      isLast &&
+                      msg.role === 'assistant' &&
+                      status === 'streaming'
+                    }
+                  />
+                );
+              })}
+
+              {/* Fix 3 — placeholder bubble while status === 'submitted' */}
+              {status === 'submitted' && <SubmittedLoader />}
+
               <div className="h-px" />
             </div>
           )}

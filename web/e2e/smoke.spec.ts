@@ -591,6 +591,59 @@ test.describe('Shopping Copilot smoke tests', () => {
     await expect(toast).toHaveCount(0, { timeout: 8000 });
   });
 
+  // ─── Test 10: Streaming loader visible mid-stream, gone after completion ───
+
+  test('streaming loader shows while waiting for response and hides on completion', async ({ page }) => {
+    await page.route('**/api/conversations', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ conversations: [] }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    // Override /chat: delay the full response by 400ms so we can observe the
+    // submitted-loader (rendered while status === 'submitted').
+    await page.route('**/chat', async (route) => {
+      if (route.request().method() === 'POST') {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await route.fulfill({
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            'x-vercel-ai-ui-message-stream': 'v1',
+          },
+          body: buildSSEBody(),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    // Send a message.
+    const textarea = page.getByPlaceholder('Ask about any product…');
+    await textarea.fill('show me laptops');
+    await page.getByTitle('Send').click();
+
+    // The submitted-loader (3-dot bounce) should appear while waiting for any
+    // response content (status === 'submitted').
+    await expect(page.getByTestId('submitted-loader')).toBeVisible({ timeout: 2000 });
+
+    // After the stream completes, the loader must be gone.
+    await expect(page.locator('article.product-card').first()).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('submitted-loader')).toHaveCount(0);
+    // The streaming dot should also be gone once ready.
+    await expect(page.getByTestId('streaming-dot')).toHaveCount(0);
+  });
+
   // ─── Test 9: Follow-up suggestion chips ────────────────────────────────────
 
   test('follow-up chips render after streaming, send on click, and clear', async ({ page }) => {

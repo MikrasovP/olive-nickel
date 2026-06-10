@@ -17,13 +17,26 @@ interface Props {
   showFollowUps?: boolean;
   /** Sends a chip's text as a new user message through the normal send path. */
   onFollowUp?: (text: string) => void;
+  /**
+   * When true, renders a small pulsing dot at the end of this message's
+   * content to indicate the stream is still in progress.
+   */
+  showStreamingDot?: boolean;
 }
 
 function AssistantAvatar() {
   return (
     <div
       aria-hidden="true"
-      className="mt-0.5 flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
+      /*
+       * Fix 1 — vertical alignment with first text line.
+       * The prose-chat line-height is 1.7 at 0.9375rem ≈ 15.9px per line,
+       * giving a first-line cap-height offset of roughly 4px from the top of
+       * the line box. The avatar (26px) center without offset is 13px.
+       * Removing the old mt-0.5 (2px) and adding mt-[3px] optically centers
+       * the avatar badge against the first line of text.
+       */
+      className="mt-[3px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
     >
       <span className="text-[11px] font-bold tracking-tight text-white">S</span>
     </div>
@@ -63,7 +76,12 @@ function AssistantMarkdown({ text }: { text: string }) {
   );
 }
 
-export function MessageBubble({ message, showFollowUps = false, onFollowUp }: Props) {
+export function MessageBubble({
+  message,
+  showFollowUps = false,
+  onFollowUp,
+  showStreamingDot = false,
+}: Props) {
   if (message.role === 'user') {
     return (
       <div className="animate-fade-in flex justify-end pb-1">
@@ -131,6 +149,42 @@ export function MessageBubble({ message, showFollowUps = false, onFollowUp }: Pr
         {followUps.length > 0 && onFollowUp && (
           <FollowUpChips suggestions={followUps} onSelect={onFollowUp} />
         )}
+
+        {/* Fix 3 — streaming-in-progress dot at end of last message content */}
+        {showStreamingDot && (
+          <div className="mt-1.5 flex h-3 items-center">
+            <span
+              aria-label="Streaming…"
+              data-testid="streaming-dot"
+              className="inline-block h-2 w-2 rounded-full bg-accent animate-pulse-subtle"
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Fix 3 — Placeholder bubble shown when status === 'submitted' (request sent,
+ * no content yet). Renders the assistant avatar + a 3-dot bounce loader.
+ */
+export function SubmittedLoader() {
+  return (
+    <div
+      className="animate-fade-in flex items-start gap-2.5 pb-2"
+      data-testid="submitted-loader"
+    >
+      <div
+        aria-hidden="true"
+        className="mt-[3px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
+      >
+        <span className="text-[11px] font-bold tracking-tight text-white">S</span>
+      </div>
+      <div className="flex h-[26px] items-center gap-1 pl-0.5">
+        <span className="inline-block h-2 w-2 rounded-full bg-accent animate-dot-bounce [animation-delay:0ms]" />
+        <span className="inline-block h-2 w-2 rounded-full bg-accent animate-dot-bounce [animation-delay:160ms]" />
+        <span className="inline-block h-2 w-2 rounded-full bg-accent animate-dot-bounce [animation-delay:320ms]" />
       </div>
     </div>
   );
