@@ -162,7 +162,7 @@ problems:
   zero-result fallback, the category enum rejecting invented slugs, and thread lifecycle
   (create/list/resume/delete) against a real in-memory LibSQL store. No network, no key,
   runs in CI on every change.
-- **E2E smoke (9 Playwright tests, `npm run test:e2e`)** — the rendering contract, with
+- **E2E smoke (10 Playwright tests, `npm run test:e2e`)** — the rendering contract, with
   the network fully stubbed: suggestion chips on the empty state, product cards rendered
   from a scripted SSE stream, history rehydrated from the messages endpoint on a
   `?c=<id>` load, and the new-chat flow. The stubbed chunks are derived from the
@@ -205,3 +205,12 @@ directly, not the Hono routes).
   tracked over time so prompt changes show their blast radius.
 - **No retry/backoff on DummyJSON calls** — just a 5s timeout and an honest error. A
   tiny cache would also make repeated category browses instant.
+
+## Future improvements
+
+These are deliberately out of scope for the assignment — what I'd tackle first if this moved toward production.
+
+- **Telemetry and log collection** — today the server has only console.log lines. Mastra has built-in OpenTelemetry-based observability that can be enabled via config on the Mastra instance, giving per-turn traces (tool-call latencies, token usage); pair with structured logs shipped to a collector. This is what answers "why was this turn slow" in production.
+- **Rate limiting on the open API** — every endpoint is currently unauthenticated, and POST /chat spends OpenAI tokens, so an open deployment is an open wallet. A per-client rate limit (Hono middleware in front of the chat route, token-bucket style) is a prerequisite for any public exposure; it protects both the service and the upstream OpenAI quota.
+- **LLM-agnostic configuration** — the agent already goes through Mastra's model router, but the provider prefix is hardcoded (`openai/${MODEL ?? 'gpt-5-mini'}`), so MODEL only swaps models within OpenAI. Making the full router string configurable (e.g. `anthropic/claude-...`) makes provider swaps pure config — and the existing eval suite is exactly the regression gate that makes such swaps safe.
+- **JWT auth → real multi-user** — as noted above, the resource id is hardcoded to a single user. The concrete next step: auth middleware that validates a JWT and populates the Mastra resource id per request. Storage is already keyed by resource, so this is middleware plus a lookup — no schema change.
