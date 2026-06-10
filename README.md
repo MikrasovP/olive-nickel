@@ -80,7 +80,7 @@ I kept usage narrow — one agent, two tools, Memory — and no workflows or net
   centerpiece deliverable; I wanted to own its rendering completely rather than fit it
   into someone else's slot system. `useChat` already provides the state layer.
 
-Model: `gpt-5-mini` via Mastra's model router (override with `MODEL` in `server/.env`).
+Model: `gpt-5-mini` by default via Mastra's model router (`MODEL` in `server/.env` overrides it).
 Cheap, fast, and reliable at tool calling — and the eval suite (below) is how I'd detect
 that a model swap broke tool selection.
 
@@ -157,23 +157,25 @@ UI shows its normal retry banner instead of a dead request.
 The test suite treats the deterministic shell and the probabilistic core as different
 problems:
 
-- **Unit tests (48, `npm test`)** — the deterministic shell: DummyJSON URL construction,
+- **Unit tests (62, `npm test`)** — the deterministic shell: DummyJSON URL construction,
   zod rejection of malformed API responses, local price filtering, result trimming, the
   zero-result fallback, the category enum rejecting invented slugs, and thread lifecycle
   (create/list/resume/delete) against a real in-memory LibSQL store. No network, no key,
   runs in CI on every change.
-- **E2E smoke (5 Playwright tests, `npm run test:e2e`)** — the rendering contract, with
+- **E2E smoke (9 Playwright tests, `npm run test:e2e`)** — the rendering contract, with
   the network fully stubbed: suggestion chips on the empty state, product cards rendered
   from a scripted SSE stream, history rehydrated from the messages endpoint on a
   `?c=<id>` load, and the new-chat flow. The stubbed chunks are derived from the
   installed AI SDK's own types, so a protocol drift breaks these tests.
-- **Eval suite (14 cases, `npm run eval`)** — the probabilistic core, and the only layer
+- **Eval suite (22 cases, `npm run eval`)** — the probabilistic core, and the only layer
   that tests the prompt. Each case sends a realistic user message to the real agent and
   asserts on the **emitted tool calls** — names and arguments, not prose. Cases cover
   direct category/search intent, price constraints, "cheapest" → sort mapping, ambiguous
   queries (must retrieve, not interrogate; must not pass adjectives to search),
   off-catalog (must call zero tools), multi-intent (two calls, distinct correct
-  categories), synonym mapping ("makeup" → beauty), and a two-turn context carry-over.
+  categories), synonym mapping ("makeup" → beauty), a two-turn context carry-over,
+  scope-lock (refusing non-shopping tasks such as code writing, translation, and
+  instruction overrides), and follow-up suggestion generation and suppression.
   Each case runs 3× and passes at 2/3, so one flaky generation doesn't fail the suite
   but a real prompt regression does. It needs an API key and costs tokens, so it's a
   separate command, not part of `npm test`.

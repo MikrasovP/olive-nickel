@@ -49,6 +49,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     ({ message, variant }: ToastInput) => {
       const key = `${variant}:${message}`;
       const now = Date.now();
+      // Prune stale dedupe entries to prevent unbounded map growth.
+      for (const [k, ts] of lastShownRef.current) {
+        if (now - ts >= DEDUPE_WINDOW_MS) lastShownRef.current.delete(k);
+      }
       const last = lastShownRef.current.get(key);
       if (last && now - last < DEDUPE_WINDOW_MS) {
         return; // identical toast already on screen / just shown

@@ -621,6 +621,36 @@ describe('searchProducts: price-filter fallback (no products match constraint)',
     expect(result.appliedFilters.minPrice).toBe(100);
   });
 
+  it('both-bounds fallback: returns 5 cheapest ascending and hint names both bounds', async () => {
+    const products = [
+      makeProduct({ id: 1, price: 500 }),
+      makeProduct({ id: 2, price: 600 }),
+      makeProduct({ id: 3, price: 700 }),
+      makeProduct({ id: 4, price: 800 }),
+      makeProduct({ id: 5, price: 900 }),
+      makeProduct({ id: 6, price: 1000 }),
+    ];
+    vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse(products)));
+
+    const { searchProducts } = await import('../lib/dummyjson-client.js');
+    // Range $50–$200 matches nothing (all products are $500+)
+    const result = await searchProducts({ query: 'laptop', minPrice: 50, maxPrice: 200 });
+
+    // Returns closest alternatives (cheapest 5), NOT empty
+    expect(result.products).toHaveLength(5);
+    // Sorted ascending by price
+    expect(result.products[0].price).toBe(500);
+    expect(result.products[4].price).toBe(900);
+    // hint must name BOTH bounds
+    expect(result.hint).toBeDefined();
+    expect(result.hint).toContain('50');
+    expect(result.hint).toContain('200');
+    // appliedFilters are truthful
+    expect(result.appliedFilters.minPrice).toBe(50);
+    expect(result.appliedFilters.maxPrice).toBe(200);
+    expect(result.totalAvailable).toBe(5);
+  });
+
   it('genuinely-empty path (no products at all) keeps original behavior', async () => {
     vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse([])));
 
@@ -691,6 +721,36 @@ describe('browseCategory: price-filter fallback (no products match constraint)',
     expect(result.hint).toBeDefined();
     expect(result.hint).toContain('most expensive available');
     expect(result.appliedFilters.minPrice).toBe(100);
+  });
+
+  it('both-bounds fallback: returns 5 cheapest ascending and hint names both bounds', async () => {
+    const products = [
+      makeProduct({ id: 1, price: 800, category: 'laptops' }),
+      makeProduct({ id: 2, price: 900, category: 'laptops' }),
+      makeProduct({ id: 3, price: 1000, category: 'laptops' }),
+      makeProduct({ id: 4, price: 1100, category: 'laptops' }),
+      makeProduct({ id: 5, price: 1200, category: 'laptops' }),
+      makeProduct({ id: 6, price: 1300, category: 'laptops' }),
+    ];
+    vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse(products)));
+
+    const { browseCategory } = await import('../lib/dummyjson-client.js');
+    // Range $100–$500 matches nothing (all products are $800+)
+    const result = await browseCategory({ category: 'laptops', minPrice: 100, maxPrice: 500 });
+
+    // Returns closest alternatives (cheapest 5), NOT empty
+    expect(result.products).toHaveLength(5);
+    // Sorted ascending by price
+    expect(result.products[0].price).toBe(800);
+    expect(result.products[4].price).toBe(1200);
+    // hint must name BOTH bounds
+    expect(result.hint).toBeDefined();
+    expect(result.hint).toContain('100');
+    expect(result.hint).toContain('500');
+    // appliedFilters are truthful
+    expect(result.appliedFilters.minPrice).toBe(100);
+    expect(result.appliedFilters.maxPrice).toBe(500);
+    expect(result.totalAvailable).toBe(5);
   });
 
   it('genuinely-empty path (category has no products) keeps original behavior', async () => {

@@ -38,7 +38,6 @@ interface ProductSectionProps {
   state: 'input-streaming' | 'input-available' | 'output-available' | 'output-error';
   output?: ToolOutput;
   errorText?: string;
-  toolName?: string;
 }
 
 export function ProductSection({ state, output, errorText }: ProductSectionProps) {

@@ -77,29 +77,42 @@ async function fetchJSONWithRetry(url: string): Promise<unknown | null> {
 
 /**
  * When a price filter eliminates ALL fetched products, return the 5 closest
- * alternatives: cheapest-5 (sorted ascending) for a maxPrice constraint, or
- * most-expensive-5 (sorted descending) for a minPrice constraint.
+ * alternatives (cheapest ascending) and a hint that names the constraint(s).
+ * When both bounds are set the hint names the full range so the model can relay it.
  */
 function buildPriceFilterFallback(
   unfilteredProducts: ProductSummary[],
   minPrice: number | undefined,
   maxPrice: number | undefined,
-): ProductSummary[] {
+): { alternatives: ProductSummary[]; hint: string } {
   const FALLBACK_COUNT = 5;
-  if (maxPrice !== undefined) {
-    // Caller wanted cheap — return cheapest available
-    return [...unfilteredProducts]
+
+  let alternatives: ProductSummary[];
+  let hint: string;
+
+  if (minPrice !== undefined && maxPrice !== undefined) {
+    // Both bounds — return cheapest ascending (closest to the bottom of the range).
+    alternatives = [...unfilteredProducts]
       .sort((a, b) => a.price - b.price)
       .slice(0, FALLBACK_COUNT);
-  }
-  if (minPrice !== undefined) {
-    // Caller wanted expensive — return most expensive available
-    return [...unfilteredProducts]
+    hint = `No products matched the price range ($${minPrice}–$${maxPrice}); closest available prices shown — tell the user explicitly what the actual price range is.`;
+  } else if (maxPrice !== undefined) {
+    // maxPrice only — return cheapest ascending (closest to what the caller wanted).
+    alternatives = [...unfilteredProducts]
+      .sort((a, b) => a.price - b.price)
+      .slice(0, FALLBACK_COUNT);
+    const cheapest = Math.min(...unfilteredProducts.map((p) => p.price));
+    hint = `No products matched the price constraint (cheapest available is $${cheapest.toFixed(2)}). These are the closest alternatives — tell the user explicitly that none met their requested price and what prices start at.`;
+  } else {
+    // minPrice only — return most expensive descending (closer to what the caller wanted).
+    alternatives = [...unfilteredProducts]
       .sort((a, b) => b.price - a.price)
       .slice(0, FALLBACK_COUNT);
+    const mostExpensive = Math.max(...unfilteredProducts.map((p) => p.price));
+    hint = `No products matched the price constraint (most expensive available is $${mostExpensive.toFixed(2)}). These are the closest alternatives — tell the user explicitly that none met their requested price and what prices start at.`;
   }
-  // No price constraint was set — no fallback needed (caller shouldn't reach here)
-  return unfilteredProducts.slice(0, FALLBACK_COUNT);
+
+  return { alternatives, hint };
 }
 
 /** Structured failure returned when DummyJSON is unreachable from tool paths. */
@@ -183,18 +196,12 @@ export async function searchProducts(params: {
   // Price-filter fallback: when the filter eliminated ALL fetched products,
   // return the 5 closest alternatives instead of an empty list.
   if (products.length === 0 && unfilteredProducts.length > 0) {
-    const alternatives = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
-    const cheapest = Math.min(...unfilteredProducts.map((p) => p.price));
-    const mostExpensive = Math.max(...unfilteredProducts.map((p) => p.price));
-    const constraintDesc =
-      maxPrice !== undefined
-        ? `cheapest available is $${cheapest.toFixed(2)}`
-        : `most expensive available is $${mostExpensive.toFixed(2)}`;
+    const { alternatives, hint } = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
     return {
       products: alternatives,
       totalAvailable: alternatives.length,
       appliedFilters,
-      hint: `No products matched the price constraint (${constraintDesc}). These are the closest alternatives — tell the user explicitly that none met their requested price and what prices start at.`,
+      hint,
     };
   }
 
@@ -256,18 +263,12 @@ export async function browseCategory(params: {
   // Price-filter fallback: when the filter eliminated ALL fetched products,
   // return the 5 closest alternatives instead of an empty list.
   if (products.length === 0 && unfilteredProducts.length > 0) {
-    const alternatives = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
-    const cheapest = Math.min(...unfilteredProducts.map((p) => p.price));
-    const mostExpensive = Math.max(...unfilteredProducts.map((p) => p.price));
-    const constraintDesc =
-      maxPrice !== undefined
-        ? `cheapest available is $${cheapest.toFixed(2)}`
-        : `most expensive available is $${mostExpensive.toFixed(2)}`;
+    const { alternatives, hint } = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
     return {
       products: alternatives,
       totalAvailable: alternatives.length,
       appliedFilters,
-      hint: `No products matched the price constraint (${constraintDesc}). These are the closest alternatives — tell the user explicitly that none met their requested price and what prices start at.`,
+      hint,
     };
   }
 

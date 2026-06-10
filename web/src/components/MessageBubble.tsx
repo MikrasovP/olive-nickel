@@ -91,6 +91,19 @@ export function MessageBubble({ message, showFollowUps = false, onFollowUp }: Pr
         {hasParts
           ? message.parts.map((part, i) => {
               if (part.type === 'text') {
+                // Skip duplicate: if the part immediately before this one (index i-1) is
+                // also a text part with the same trimmed text, skip it — the model
+                // occasionally emits the same sentence twice consecutively. Only adjacent
+                // identical text parts are suppressed; non-adjacent or non-identical parts
+                // are always rendered.
+                const prevPart = i > 0 ? message.parts[i - 1] : undefined;
+                if (
+                  prevPart &&
+                  prevPart.type === 'text' &&
+                  part.text?.trim() === prevPart.text?.trim()
+                ) {
+                  return null;
+                }
                 return part.text ? <AssistantMarkdown key={i} text={part.text} /> : null;
               }
 
@@ -105,7 +118,6 @@ export function MessageBubble({ message, showFollowUps = false, onFollowUp }: Pr
                         : undefined
                     }
                     errorText={part.state === 'output-error' ? part.errorText : undefined}
-                    toolName={part.type}
                   />
                 );
               }

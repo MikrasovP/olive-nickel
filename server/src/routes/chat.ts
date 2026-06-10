@@ -269,7 +269,10 @@ export const chatRouteHandler = registerApiRoute('/chat', {
             thread: threadId,
             resource: RESOURCE_ID,
           },
-          maxSteps: 4,
+          // worst path: product call(s) → fallback-hint pivot → suggestFollowUps → final text; 5 leaves
+          // one step of margin so the closing text is never silently truncated (the loop exits early
+          // on any no-tool step, so normal 3-step turns are unaffected). Eval suite already runs at 5.
+          maxSteps: 5,
         },
         version: 'v5',
       });
