@@ -100,21 +100,38 @@ export const chatRouteHandler = registerApiRoute('/chat', {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const streamFn = handleChatStream as (opts: any) => Promise<ReadableStream>;
-    const stream = await streamFn({
-      mastra,
-      agentId: 'shoppingAssistant',
-      params: {
-        ...rest,
-        messages,
-        memory: {
-          thread: threadId,
-          resource: RESOURCE_ID,
+    try {
+      const stream = await streamFn({
+        mastra,
+        agentId: 'shoppingAssistant',
+        params: {
+          ...rest,
+          messages,
+          memory: {
+            thread: threadId,
+            resource: RESOURCE_ID,
+          },
+          maxSteps: 4,
         },
-        maxSteps: 4,
-      },
-      version: 'v5',
-    });
+        version: 'v5',
+      });
 
-    return toSSEResponse(stream);
+      return toSSEResponse(stream);
+    } catch (err) {
+      // Errors thrown before the stream exists (agent lookup, synchronous
+      // stream setup) get the same SSE framing as mid-stream errors, so the
+      // client always surfaces them through its normal error state.
+      mastra.getLogger()?.error?.('chat route failed before streaming', { err });
+      const message = err instanceof Error ? err.message : 'Failed to start chat stream';
+      const body = `data: ${JSON.stringify({ type: 'error', errorText: message })}\n\ndata: [DONE]\n\n`;
+      return new Response(body, {
+        status: 200,
+        headers: {
+          'content-type': 'text/event-stream',
+          'cache-control': 'no-cache',
+          'x-vercel-ai-ui-message-stream': 'v1',
+        },
+      });
+    }
   },
 });

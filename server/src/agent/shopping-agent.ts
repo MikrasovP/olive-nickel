@@ -1,5 +1,4 @@
 import { Agent } from '@mastra/core/agent';
-import { openai } from '@ai-sdk/openai';
 import { Memory } from '@mastra/memory';
 import { searchProductsTool, browseCategoryTool } from '../tools/shopping-tools.js';
 
@@ -50,7 +49,7 @@ export const shoppingAgent = new Agent({
   id: 'shoppingAssistant',
   name: 'Shopping Assistant',
   instructions: SYSTEM_PROMPT,
-  model: openai(process.env.MODEL ?? 'gpt-4o-mini'),
+  model: `openai/${process.env.MODEL ?? 'gpt-5-mini'}`,
   tools: {
     searchProducts: searchProductsTool,
     browseCategory: browseCategoryTool,

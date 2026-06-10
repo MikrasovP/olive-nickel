@@ -49,14 +49,12 @@ export default function App() {
     void loadConversations();
   }, [loadConversations]);
 
-  // Load messages for active conversation
-  useEffect(() => {
-    if (!activeId) {
-      setInitialMessages(undefined);
-      return;
-    }
+  // Load stored messages for a thread the user is resuming (sidebar select
+  // or URL restore). Deliberately NOT triggered when ChatPane creates a
+  // thread for its first message — that flow must not unmount the chat.
+  const loadThread = useCallback((id: string) => {
     setLoadingMessages(true);
-    fetch(`/api/conversations/${activeId}/messages`)
+    fetch(`/api/conversations/${id}/messages`)
       .then(r => {
         if (!r.ok) throw new Error('Not found');
         return r.json() as Promise<{ messages: UIMessage[] }>;
@@ -69,14 +67,22 @@ export default function App() {
         setInitialMessages([]);
         setLoadingMessages(false);
       });
-  }, [activeId]);
+  }, []);
+
+  // Restore the conversation from the URL on first load
+  useEffect(() => {
+    const urlId = getThreadIdFromUrl();
+    if (urlId) loadThread(urlId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSelectConversation = useCallback((id: string) => {
     setActiveId(id);
     setThreadIdInUrl(id);
+    loadThread(id);
     setChatKey(k => k + 1);
     setSidebarOpen(false);
-  }, []);
+  }, [loadThread]);
 
   const handleNewChat = useCallback(() => {
     setActiveId(null);
@@ -103,9 +109,12 @@ export default function App() {
 
   const handleFirstMessage = useCallback(
     (newThreadId: string) => {
+      // The thread exists server-side as soon as ChatPane reports it, so the
+      // list can refresh immediately; the title rename lands via the
+      // onResponseComplete refetch. No remount: chatKey stays untouched.
       setActiveId(newThreadId);
       setThreadIdInUrl(newThreadId);
-      setTimeout(() => void loadConversations(), 1500);
+      void loadConversations();
     },
     [loadConversations],
   );
@@ -216,7 +225,7 @@ export default function App() {
             </div>
           ) : (
             <ChatPane
-              key={`chat-${activeId ?? 'new'}-${chatKey}`}
+              key={`chat-${chatKey}`}
               threadId={activeId}
               initialMessages={initialMessages}
               onFirstMessage={handleFirstMessage}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import type { UIMessage } from 'ai';
@@ -115,32 +115,37 @@ export function ChatPane({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const onResponseCompleteRef = useRef(onResponseComplete);
   const pendingCreateRef = useRef(false);
-  const [pendingThreadId, setPendingThreadId] = useState<string | null>(null);
 
   // Keep ref updated
   onResponseCompleteRef.current = onResponseComplete;
 
-  const activeThreadId = threadId ?? pendingThreadId ?? '';
+  // The threadId used for requests lives in a ref so the transport can read
+  // the value current at send time. This lets the first message of a new
+  // conversation go out immediately after the thread is created, without
+  // recreating the chat instance (which would drop the in-flight stream).
+  const threadIdRef = useRef<string | null>(threadId);
+  useEffect(() => {
+    if (threadId) threadIdRef.current = threadId;
+  }, [threadId]);
 
-  const { messages, sendMessage, status, error, regenerate, setMessages, clearError } = useChat({
-    transport: new DefaultChatTransport({
-      api: '/chat',
-      body: { threadId: activeThreadId },
-    }),
+  const transport = useMemo(
+    () =>
+      new DefaultChatTransport({
+        api: '/chat',
+        prepareSendMessagesRequest: ({ messages }) => ({
+          body: { messages, threadId: threadIdRef.current ?? '' },
+        }),
+      }),
+    [],
+  );
+
+  const { messages, sendMessage, status, error, regenerate, stop, clearError } = useChat({
+    transport,
     messages: initialMessages ?? [],
-    id: activeThreadId || undefined,
     onFinish: () => {
       onResponseCompleteRef.current?.();
     },
   });
-
-  // Sync initial messages when switching conversations
-  useEffect(() => {
-    if (initialMessages) {
-      setMessages(initialMessages);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeThreadId]);
 
   // Auto-scroll on new messages
   useEffect(() => {
@@ -163,8 +168,10 @@ export function ChatPane({
 
     if (!text) setInput('');
 
-    if (!threadId && !pendingCreateRef.current) {
-      // Need to create a conversation first
+    if (!threadIdRef.current) {
+      // First message of a new conversation: create the thread, then send
+      // in the same flow — no remount, no message relay.
+      if (pendingCreateRef.current) return;
       pendingCreateRef.current = true;
       try {
         const res = await fetch('/api/conversations', {
@@ -174,33 +181,18 @@ export function ChatPane({
         });
         if (!res.ok) throw new Error('Failed to create conversation');
         const data = await res.json() as { conversation: { id: string; title: string } };
-        const newId = data.conversation.id;
-        setPendingThreadId(newId);
-        onFirstMessage?.(newId);
-        // Give useChat time to update with new threadId via key remount
-        // We'll send after state update; handled via useEffect below
-        pendingCreateRef.current = false;
-        // Store message to send after remount
-        sessionStorage.setItem('__pendingMsg', value);
-        return;
+        threadIdRef.current = data.conversation.id;
+        onFirstMessage?.(data.conversation.id);
       } catch (err) {
         console.error('Failed to create conversation:', err);
-        pendingCreateRef.current = false;
         return;
+      } finally {
+        pendingCreateRef.current = false;
       }
     }
 
     await sendMessage({ text: value });
-  }, [input, isStreaming, threadId, sendMessage, onFirstMessage]);
-
-  // Send pending message after a conversation was created
-  useEffect(() => {
-    const pending = sessionStorage.getItem('__pendingMsg');
-    if (pending && activeThreadId) {
-      sessionStorage.removeItem('__pendingMsg');
-      sendMessage({ text: pending });
-    }
-  }, [activeThreadId, sendMessage]);
+  }, [input, isStreaming, sendMessage, onFirstMessage]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -361,10 +353,7 @@ export function ChatPane({
           />
           {isStreaming ? (
             <button
-              onClick={() => {
-                // stop is available from useChat but not directly exposed
-                // use the status check — this triggers stop
-              }}
+              onClick={() => void stop()}
               title="Stop generating"
               style={{
                 width: '36px',

@@ -1,0 +1,17 @@
+{
+  "name": "shopwise",
+  "private": true,
+  "version": "1.0.0",
+  "description": "AI shopping copilot — Mastra agent backend + React chat frontend",
+  "scripts": {
+    "setup": "npm install --prefix server && npm install --prefix web",
+    "dev": "concurrently -n server,web -c blue,green \"npm run dev --prefix server\" \"npm run dev --prefix web\"",
+    "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix web",
+    "test": "npm test --prefix server",
+    "test:e2e": "npm run test:e2e --prefix web",
+    "eval": "npm run eval --prefix server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

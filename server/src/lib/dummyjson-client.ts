@@ -63,21 +63,21 @@ export async function searchProducts(params: {
   if (minPrice !== undefined) appliedFilters.minPrice = minPrice;
   if (maxPrice !== undefined) appliedFilters.maxPrice = maxPrice;
 
-  const trySearch = async (q: string): Promise<ProductSummary[]> => {
+  const trySearch = async (q: string): Promise<{ products: ProductSummary[]; total: number }> => {
     const url = `${BASE_URL}/products/search?q=${encodeURIComponent(q)}&limit=20&select=${SELECT_FIELDS}`;
     const raw = await fetchJSON(url);
     const parsed = ProductListResponseSchema.parse(raw);
-    return parsed.products;
+    return { products: parsed.products, total: parsed.total };
   };
 
-  let products = await trySearch(query);
+  let { products, total } = await trySearch(query);
 
   // Zero-result fallback: retry with the most concrete single keyword
   if (products.length === 0) {
     const keywords = query.trim().split(/\s+/);
     const fallbackKeyword = keywords[keywords.length - 1]; // last token is usually most concrete
     if (fallbackKeyword && fallbackKeyword !== query) {
-      products = await trySearch(fallbackKeyword);
+      ({ products, total } = await trySearch(fallbackKeyword));
     }
   }
 
@@ -101,7 +101,10 @@ export async function searchProducts(params: {
 
   return {
     products: products.slice(0, cap),
-    totalAvailable: products.length,
+    // True catalog total when unfiltered; with a price filter we only know
+    // the count within the over-fetched window (DummyJSON can't filter price).
+    totalAvailable:
+      minPrice === undefined && maxPrice === undefined ? total : products.length,
     appliedFilters,
   };
 }
@@ -145,7 +148,8 @@ export async function browseCategory(params: {
 
   return {
     products: products.slice(0, cap),
-    totalAvailable: products.length,
+    totalAvailable:
+      minPrice === undefined && maxPrice === undefined ? parsed.total : products.length,
     appliedFilters,
   };
 }

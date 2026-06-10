@@ -1,0 +1,205 @@
+# Shopwise — AI Shopping Copilot
+
+A conversational shopping assistant over the [DummyJSON Products API](https://dummyjson.com/products).
+Chat with it, and it figures out what you're looking for, queries the catalog, and renders
+product cards inside the conversation. Conversations persist and can be resumed.
+
+## Setup and run
+
+Requirements: Node 22+, an OpenAI API key. Postgres is optional (Docker).
+
+```bash
+npm install          # root tooling (concurrently)
+npm run setup        # installs server/ and web/ dependencies
+
+cp server/.env.example server/.env
+# edit server/.env and set OPENAI_API_KEY
+
+npm run dev          # starts the Mastra server (:4111) and the web app (:5173)
+```
+
+Open http://localhost:5173.
+
+By default conversations are stored in a local SQLite (LibSQL) file — no other services
+needed. To use Postgres instead (what I'd run in production):
+
+```bash
+docker compose up -d                  # Postgres on :5433
+# uncomment DATABASE_URL in server/.env
+npm run dev
+```
+
+Tests:
+
+```bash
+npm test             # server unit + integration tests (no network, no API key)
+npm run test:e2e     # Playwright smoke tests (network fully stubbed)
+npm run eval         # LLM eval suite — requires OPENAI_API_KEY, costs tokens
+```
+
+## Architecture & framework choice
+
+Two processes in one repo: a **Mastra** server (`server/`, port 4111) owning the agent,
+tools, and conversation memory; and a **Vite + React** SPA (`web/`, port 5173) that
+dev-proxies `/chat` and `/api` to the server, so the browser sees one origin and CORS
+never comes up.
+
+The agent streams over **HTTP POST + SSE** (the AI SDK UI message stream protocol),
+consumed by `useChat` on the client. I rejected WebSockets deliberately: chat is strictly
+client-initiated request → streamed response. The server never needs to push outside a
+turn, and SSE rides plain HTTP — same auth path, debuggable with `curl -N`, no stateful
+connections. WebSockets would buy nothing here and cost reconnect/heartbeat logic.
+
+**Why Mastra:** half of this assignment's requirements — persistence across refreshes,
+conversation list, resume — are exactly Mastra Memory's feature set (threads, resources,
+storage adapters). Hand-rolling that is a day of repo + REST code that the framework
+replaces with configuration, and the storage backend (LibSQL ↔ Postgres) becomes a
+one-line swap rather than architecture. The cost I accepted: more abstraction surface to
+understand (memory message selection, the stream format conversion, the server runtime).
+I kept usage narrow — one agent, two tools, Memory — and no workflows or networks.
+
+**Alternatives I considered and rejected:**
+
+- **Plain Vercel AI SDK (no framework).** My initial pick, and it would absolutely work:
+  `streamText` + tools is ~30 lines. I switched because persistence is where the real
+  work was: threads, message storage including tool-call parts, list/resume endpoints,
+  and rehydration into the UI. The AI SDK gives none of that; Mastra gives all of it,
+  and Mastra speaks the AI SDK stream protocol anyway, so the frontend code is identical
+  either way. If the assignment had no persistence requirement, I'd have stayed with
+  plain AI SDK.
+- **LangChain / LangGraph.** This is a single agent with two tools and a linear loop.
+  LangGraph's value is multi-node orchestration graphs — branching, cycles,
+  human-in-the-loop — none of which exist here. Adopting its Runnable/callback
+  abstractions to express one tool loop adds debugging surface without adding a
+  capability. I'd revisit it if the product grew into multi-agent territory.
+- **Next.js (instead of Vite SPA).** Next earns its keep when the frontend has
+  server-rendered surface area. Here the backend already exists (the Mastra server), so
+  Next would be reduced to a static file server with a proxy. Vite is the smaller,
+  faster tool for "an SPA that talks to an API."
+- **Chat UI kits (assistant-ui, CopilotKit).** The in-chat product widget is the
+  centerpiece deliverable; I wanted to own its rendering completely rather than fit it
+  into someone else's slot system. `useChat` already provides the state layer.
+
+Model: `gpt-5-mini` via Mastra's model router (override with `MODEL` in `server/.env`).
+Cheap, fast, and reliable at tool calling — and the eval suite (below) is how I'd detect
+that a model swap broke tool selection.
+
+## Retrieval strategy
+
+I probed the API before designing, and three findings drive everything:
+
+1. `/products/search?q=` is a **naive substring match** on title/description.
+   `q=cheap cool gadget` returns zero results; `q=red lipstick` returns one.
+2. There is **no server-side price filtering** — only `sortBy`, `order`, `limit`,
+   `skip`, `select`.
+3. The catalog is small and fixed: **194 products, 24 categories**.
+
+So the model never passes raw user text to the API. It plans queries through two
+zod-constrained tools:
+
+- **`searchProducts(query, minPrice?, maxPrice?, limit?)`** → `/products/search`.
+  The tool description and system prompt require *concrete product nouns* as the query
+  ("laptop", "lipstick") — never intent adjectives, which finding #1 shows would return
+  nothing. On zero results it retries once with the most concrete single keyword, then
+  returns an empty list with a hint telling the model to pivot or be honest.
+- **`browseCategory(category, sortBy?, order?, minPrice?, maxPrice?, limit?)`** →
+  `/products/category/{slug}`. The `category` parameter is a **zod enum of the 24 real
+  slugs** — the model cannot invent a category; a bad guess fails validation and the
+  error feeds back into the loop. `sortBy`/`order` pass through to the API (they work
+  server-side); "cheap X" maps to `sortBy=price, order=asc`.
+
+Price constraints are applied **inside the tools** after an over-fetch (finding #2 —
+the API can't do it). Tools return a trimmed shape (`id, title, description, price,
+thumbnail, rating, discountPercentage, category`) — that's both the token budget and the
+typed contract the product-card widget renders from. The full category list lives in the
+system prompt (finding #3 — it fits), which grounds everything below.
+
+**Ambiguous queries** ("something cheap and cool"): the agent interprets, states its
+assumption in one sentence, retrieves from one or two plausible categories with a price
+sort, and invites refinement. At most one clarifying question, and only when the query is
+truly uninterpretable — in a shopping UX, showing something relevant beats an
+interrogation.
+
+**Off-catalog queries** ("a flight to Tokyo"): the category list in the prompt grounds a
+refusal — the agent calls no tools, says what the catalog covers, and offers adjacent
+help. The eval suite asserts zero tool calls for these.
+
+**Multi-intent queries** ("running shoes for me and a watch for my wife"): the agent
+makes one tool call per intent in the same turn; each result renders as its own card
+grid, interleaved with the text in part order.
+
+## Conversation & state
+
+Persistence lives **server-side in Mastra Memory**: a conversation is a memory *thread*
+(single local user as the *resource*), stored in LibSQL by default or Postgres via
+`DATABASE_URL`. Messages are stored with their **tool-call parts intact**, so reopening a
+conversation re-renders the product cards from storage exactly as they streamed live —
+the messages endpoint converts stored messages to AI SDK UIMessage JSON that `useChat`
+takes as initial state. The model also regains tool context for follow-ups ("the second
+one, in black"). The context window into the model is the last 20 messages.
+
+Why server-side rather than localStorage: the browser's storage is the thing a refresh,
+profile cleanup, or "clear site data" destroys — persisting there protects against
+nothing. Server-side storage answers the failure cases structurally: the only state the
+client holds is the active thread id in the URL (`?c=...`). Clearing browser storage
+loses nothing; worst case you land on a fresh chat and pick the old one from the sidebar.
+
+Failure behavior: the schema is created idempotently on boot, so a missing/deleted
+database file just means empty history, not a crash. Storage writes happen after the
+turn completes — a write failure loses at most the last exchange, never a half-written
+conversation. A mid-stream disconnect loses the partial render only; the completed turn
+is persisted server-side and a reload recovers it. If the OpenAI call fails (bad key,
+quota), the error is framed into the same SSE stream the client already parses, so the
+UI shows its normal retry banner instead of a dead request.
+
+## Evaluation
+
+The test suite treats the deterministic shell and the probabilistic core as different
+problems:
+
+- **Unit tests (48, `npm test`)** — the deterministic shell: DummyJSON URL construction,
+  zod rejection of malformed API responses, local price filtering, result trimming, the
+  zero-result fallback, the category enum rejecting invented slugs, and thread lifecycle
+  (create/list/resume/delete) against a real in-memory LibSQL store. No network, no key,
+  runs in CI on every change.
+- **E2E smoke (5 Playwright tests, `npm run test:e2e`)** — the rendering contract, with
+  the network fully stubbed: suggestion chips on the empty state, product cards rendered
+  from a scripted SSE stream, history rehydrated from the messages endpoint on a
+  `?c=<id>` load, and the new-chat flow. The stubbed chunks are derived from the
+  installed AI SDK's own types, so a protocol drift breaks these tests.
+- **Eval suite (14 cases, `npm run eval`)** — the probabilistic core, and the only layer
+  that tests the prompt. Each case sends a realistic user message to the real agent and
+  asserts on the **emitted tool calls** — names and arguments, not prose. Cases cover
+  direct category/search intent, price constraints, "cheapest" → sort mapping, ambiguous
+  queries (must retrieve, not interrogate; must not pass adjectives to search),
+  off-catalog (must call zero tools), multi-intent (two calls, distinct correct
+  categories), synonym mapping ("makeup" → beauty), and a two-turn context carry-over.
+  Each case runs 3× and passes at 2/3, so one flaky generation doesn't fail the suite
+  but a real prompt regression does. It needs an API key and costs tokens, so it's a
+  separate command, not part of `npm test`.
+
+What this catches: plumbing regressions (free, deterministically), rendering breakage,
+and prompt/model regressions in tool selection — the failure mode traditional tests
+can't see. What slips through: response *quality* (the evals check which tools were
+called, only weakly what was said), ranking quality within results, visual regressions
+(no screenshot diffing), and HTTP-handler wiring (integration tests hit the memory layer
+directly, not the Hono routes).
+
+## Known limitations
+
+- **Search recall is bounded by the API.** `searchProducts` sees the first 20 substring
+  matches with no price ordering, so a price-filtered search can miss cheaper items
+  ranked below the cutoff. Fine at 194 products; wrong at 194,000.
+- **"Vibes" queries are handled by policy, not semantics.** "Something cool for my desk"
+  works through category interpretation, not semantic search. With another week I'd
+  embed the catalog (it's tiny) and add a vector-search tool as a fallback for exactly
+  these queries, keeping the API tools for concrete intent.
+- **Single user.** The resource id is hardcoded; auth would mean populating it from a
+  session — the storage model already supports it.
+- **The title is the first user message, truncated.** A cheap LLM summary title would
+  read better in the sidebar.
+- **Evals sample the intent space, they don't cover it**, and they don't run in CI. With
+  more time: a larger case set wired to Mastra scorers, run nightly, with results
+  tracked over time so prompt changes show their blast radius.
+- **No retry/backoff on DummyJSON calls** — just a 5s timeout and an honest error. A
+  tiny cache would also make repeated category browses instant.
