@@ -562,6 +562,151 @@ describe('browseCategoryTool: category enum validation', () => {
   });
 });
 
+// ─── searchProducts: price-filter fallback ────────────────────────────────────
+
+describe('searchProducts: price-filter fallback (no products match constraint)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('maxPrice fallback: returns 5 cheapest when all products exceed maxPrice', async () => {
+    const products = [
+      makeProduct({ id: 1, price: 1099 }),
+      makeProduct({ id: 2, price: 1299 }),
+      makeProduct({ id: 3, price: 1499 }),
+      makeProduct({ id: 4, price: 1599 }),
+      makeProduct({ id: 5, price: 1799 }),
+      makeProduct({ id: 6, price: 1999 }),
+    ];
+    vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse(products)));
+
+    const { searchProducts } = await import('../lib/dummyjson-client.js');
+    const result = await searchProducts({ query: 'laptop', maxPrice: 500 });
+
+    // Returns closest alternatives (cheapest 5), NOT empty
+    expect(result.products).toHaveLength(5);
+    // Sorted ascending by price
+    expect(result.products[0].price).toBe(1099);
+    expect(result.products[4].price).toBe(1799);
+    // hint mentions the constraint
+    expect(result.hint).toBeDefined();
+    expect(result.hint).toContain('cheapest available');
+    // appliedFilters is truthful
+    expect(result.appliedFilters.maxPrice).toBe(500);
+  });
+
+  it('minPrice fallback: returns 5 most expensive when all products are below minPrice', async () => {
+    const products = [
+      makeProduct({ id: 1, price: 10 }),
+      makeProduct({ id: 2, price: 20 }),
+      makeProduct({ id: 3, price: 30 }),
+      makeProduct({ id: 4, price: 40 }),
+      makeProduct({ id: 5, price: 50 }),
+      makeProduct({ id: 6, price: 60 }),
+    ];
+    vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse(products)));
+
+    const { searchProducts } = await import('../lib/dummyjson-client.js');
+    const result = await searchProducts({ query: 'watch', minPrice: 100 });
+
+    // Returns closest alternatives (most expensive 5), NOT empty
+    expect(result.products).toHaveLength(5);
+    // Sorted descending by price
+    expect(result.products[0].price).toBe(60);
+    expect(result.products[4].price).toBe(20);
+    // hint mentions the constraint
+    expect(result.hint).toBeDefined();
+    expect(result.hint).toContain('most expensive available');
+    // appliedFilters is truthful
+    expect(result.appliedFilters.minPrice).toBe(100);
+  });
+
+  it('genuinely-empty path (no products at all) keeps original behavior', async () => {
+    vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse([])));
+
+    const { searchProducts } = await import('../lib/dummyjson-client.js');
+    const result = await searchProducts({ query: 'xyznotfound', maxPrice: 100 });
+
+    expect(result.products).toHaveLength(0);
+    expect(result.totalAvailable).toBe(0);
+    // No fallback hint — uses the "no products found" hint
+    expect(result.hint).toContain('No products found');
+  });
+});
+
+// ─── browseCategory: price-filter fallback ────────────────────────────────────
+
+describe('browseCategory: price-filter fallback (no products match constraint)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('maxPrice fallback: returns 5 cheapest when all products exceed maxPrice', async () => {
+    const products = [
+      makeProduct({ id: 1, price: 1099, category: 'laptops' }),
+      makeProduct({ id: 2, price: 1299, category: 'laptops' }),
+      makeProduct({ id: 3, price: 1499, category: 'laptops' }),
+      makeProduct({ id: 4, price: 1599, category: 'laptops' }),
+      makeProduct({ id: 5, price: 1799, category: 'laptops' }),
+      makeProduct({ id: 6, price: 1999, category: 'laptops' }),
+    ];
+    vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse(products)));
+
+    const { browseCategory } = await import('../lib/dummyjson-client.js');
+    const result = await browseCategory({ category: 'laptops', maxPrice: 500 });
+
+    // Returns closest alternatives (cheapest 5), NOT empty
+    expect(result.products).toHaveLength(5);
+    // Sorted ascending by price
+    expect(result.products[0].price).toBe(1099);
+    expect(result.products[4].price).toBe(1799);
+    // hint mentions the constraint
+    expect(result.hint).toBeDefined();
+    expect(result.hint).toContain('cheapest available');
+    // appliedFilters is truthful
+    expect(result.appliedFilters.maxPrice).toBe(500);
+    expect(result.totalAvailable).toBe(5);
+  });
+
+  it('minPrice fallback: returns 5 most expensive when all products are below minPrice', async () => {
+    const products = [
+      makeProduct({ id: 1, price: 5, category: 'beauty' }),
+      makeProduct({ id: 2, price: 10, category: 'beauty' }),
+      makeProduct({ id: 3, price: 15, category: 'beauty' }),
+      makeProduct({ id: 4, price: 20, category: 'beauty' }),
+      makeProduct({ id: 5, price: 25, category: 'beauty' }),
+      makeProduct({ id: 6, price: 30, category: 'beauty' }),
+    ];
+    vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse(products)));
+
+    const { browseCategory } = await import('../lib/dummyjson-client.js');
+    const result = await browseCategory({ category: 'beauty', minPrice: 100 });
+
+    // Returns closest alternatives (most expensive 5), NOT empty
+    expect(result.products).toHaveLength(5);
+    // Sorted descending by price
+    expect(result.products[0].price).toBe(30);
+    expect(result.products[4].price).toBe(10);
+    // hint mentions the constraint
+    expect(result.hint).toBeDefined();
+    expect(result.hint).toContain('most expensive available');
+    expect(result.appliedFilters.minPrice).toBe(100);
+  });
+
+  it('genuinely-empty path (category has no products) keeps original behavior', async () => {
+    vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse([])));
+
+    const { browseCategory } = await import('../lib/dummyjson-client.js');
+    const result = await browseCategory({ category: 'laptops', maxPrice: 100 });
+
+    // No fallback — original empty result
+    expect(result.products).toHaveLength(0);
+    expect(result.totalAvailable).toBe(0);
+    // No hint because there were no unfiltered products either
+    expect(result.hint).toBeUndefined();
+  });
+});
+
 // ─── DummyJSON client: retry logic ────────────────────────────────────────────
 
 describe('DummyJSON client: retry on fetch failure', () => {

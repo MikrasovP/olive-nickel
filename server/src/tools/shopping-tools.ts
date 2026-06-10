@@ -2,6 +2,32 @@ import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import { searchProducts, browseCategory } from '../lib/dummyjson-client.js';
 
+// ─── suggestFollowUps tool ────────────────────────────────────────────────────
+
+export const suggestFollowUpsTool = createTool({
+  id: 'suggestFollowUps',
+  description: `Call this tool ONCE as the FINAL tool call of any turn where you returned product results. Attach 1–3 short follow-up suggestion chips to your answer.
+Rules:
+- ALWAYS call it after returning product results (including price-fallback results). Call it exactly ONCE per turn, as the very last tool call.
+- NEVER call it on refusals, greetings, off-scope declines, or error apologies.
+- Each suggestion must be ≤60 characters, phrased as something the user would tap (e.g. "Show best-rated instead", "Anything under $1200?", "Compare the top two").
+- Suggestions must be answerable by this catalog (no flights, services, etc.).`,
+  inputSchema: z.object({
+    suggestions: z
+      .array(z.string().max(60))
+      .min(1)
+      .max(3)
+      .describe('1–3 short follow-up prompts the user can tap, each ≤60 characters.'),
+  }),
+  outputSchema: z.object({
+    suggestions: z.array(z.string()),
+  }),
+  // Pure echo — no side effects. Returns the same array for the UI to render as chips.
+  execute: async (input) => {
+    return { suggestions: input.suggestions };
+  },
+});
+
 // All 24 verified category slugs
 const CATEGORY_SLUGS = [
   'beauty',

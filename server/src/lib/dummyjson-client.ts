@@ -75,6 +75,33 @@ async function fetchJSONWithRetry(url: string): Promise<unknown | null> {
   }
 }
 
+/**
+ * When a price filter eliminates ALL fetched products, return the 5 closest
+ * alternatives: cheapest-5 (sorted ascending) for a maxPrice constraint, or
+ * most-expensive-5 (sorted descending) for a minPrice constraint.
+ */
+function buildPriceFilterFallback(
+  unfilteredProducts: ProductSummary[],
+  minPrice: number | undefined,
+  maxPrice: number | undefined,
+): ProductSummary[] {
+  const FALLBACK_COUNT = 5;
+  if (maxPrice !== undefined) {
+    // Caller wanted cheap — return cheapest available
+    return [...unfilteredProducts]
+      .sort((a, b) => a.price - b.price)
+      .slice(0, FALLBACK_COUNT);
+  }
+  if (minPrice !== undefined) {
+    // Caller wanted expensive — return most expensive available
+    return [...unfilteredProducts]
+      .sort((a, b) => b.price - a.price)
+      .slice(0, FALLBACK_COUNT);
+  }
+  // No price constraint was set — no fallback needed (caller shouldn't reach here)
+  return unfilteredProducts.slice(0, FALLBACK_COUNT);
+}
+
 /** Structured failure returned when DummyJSON is unreachable from tool paths. */
 function catalogUnreachable(
   appliedFilters: Record<string, string | number>,
@@ -142,12 +169,33 @@ export async function searchProducts(params: {
     };
   }
 
+  // Keep unfiltered set for fallback before applying price filters
+  const unfilteredProducts = products;
+
   // Local price filtering
   if (minPrice !== undefined) {
     products = products.filter((p) => p.price >= minPrice);
   }
   if (maxPrice !== undefined) {
     products = products.filter((p) => p.price <= maxPrice);
+  }
+
+  // Price-filter fallback: when the filter eliminated ALL fetched products,
+  // return the 5 closest alternatives instead of an empty list.
+  if (products.length === 0 && unfilteredProducts.length > 0) {
+    const alternatives = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
+    const cheapest = Math.min(...unfilteredProducts.map((p) => p.price));
+    const mostExpensive = Math.max(...unfilteredProducts.map((p) => p.price));
+    const constraintDesc =
+      maxPrice !== undefined
+        ? `cheapest available is $${cheapest.toFixed(2)}`
+        : `most expensive available is $${mostExpensive.toFixed(2)}`;
+    return {
+      products: alternatives,
+      totalAvailable: alternatives.length,
+      appliedFilters,
+      hint: `No products matched the price constraint (${constraintDesc}). These are the closest alternatives — tell the user explicitly that none met their requested price and what prices start at.`,
+    };
   }
 
   return {
@@ -194,12 +242,33 @@ export async function browseCategory(params: {
   const parsed = ProductListResponseSchema.parse(raw);
   let products = parsed.products;
 
+  // Keep unfiltered set for fallback before applying price filters
+  const unfilteredProducts = products;
+
   // Local price filtering
   if (minPrice !== undefined) {
     products = products.filter((p) => p.price >= minPrice);
   }
   if (maxPrice !== undefined) {
     products = products.filter((p) => p.price <= maxPrice);
+  }
+
+  // Price-filter fallback: when the filter eliminated ALL fetched products,
+  // return the 5 closest alternatives instead of an empty list.
+  if (products.length === 0 && unfilteredProducts.length > 0) {
+    const alternatives = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
+    const cheapest = Math.min(...unfilteredProducts.map((p) => p.price));
+    const mostExpensive = Math.max(...unfilteredProducts.map((p) => p.price));
+    const constraintDesc =
+      maxPrice !== undefined
+        ? `cheapest available is $${cheapest.toFixed(2)}`
+        : `most expensive available is $${mostExpensive.toFixed(2)}`;
+    return {
+      products: alternatives,
+      totalAvailable: alternatives.length,
+      appliedFilters,
+      hint: `No products matched the price constraint (${constraintDesc}). These are the closest alternatives — tell the user explicitly that none met their requested price and what prices start at.`,
+    };
   }
 
   return {
