@@ -28,6 +28,56 @@ Rules:
   },
 });
 
+// ─── showProducts tool ────────────────────────────────────────────────────────
+
+// The trimmed product shape rendered by the web ProductCard. Field names/types
+// match ProductSummary in dummyjson-client.ts EXACTLY (the contract the UI
+// renders against). discountPercentage is the only optional field; it uses the
+// .nullish().transform() convention because OpenAI emits explicit nulls.
+const ShowProductSchema = z.object({
+  id: z.number(),
+  title: z.string(),
+  description: z.string(),
+  price: z.number(),
+  thumbnail: z.string(),
+  rating: z.number(),
+  discountPercentage: z
+    .number()
+    .nullish()
+    .transform((v) => v ?? undefined),
+  category: z.string(),
+});
+
+export const showProductsTool = createTool({
+  id: 'showProducts',
+  description: `Render a product carousel in the UI. This is the ONLY tool whose output the UI displays as product cards — searchProducts and browseCategory are data sources for YOU, not shown to the user.
+Rules:
+- Call this AFTER retrieving products, with ONLY the items that actually match the user's constraints and intent — never dump raw retrieval results.
+- Every product MUST come verbatim from a retrieval tool result in THIS SAME turn. NEVER invent products or include items a retrieval call did not return.
+- Display order = your recommendation order. Max 8 items.
+- title is a short, user-facing carousel name describing the user's ask (e.g. "Fun picks under $30", "Watches for her"), NOT the API category slug.
+- Merge results: when several categories each contribute only 1–2 relevant items, pass them all in ONE call with a descriptive title. For genuinely distinct intents in one request, make one call per intent.`,
+  inputSchema: z.object({
+    title: z
+      .string()
+      .max(60)
+      .describe('User-facing carousel name describing the user\'s ask (e.g. "Fun picks under $30"). Not an API category slug. Max 60 chars.'),
+    products: z
+      .array(ShowProductSchema)
+      .min(1)
+      .max(8)
+      .describe('1–8 curated products to display, in recommendation order. Each must come from a retrieval tool result in this same turn.'),
+  }),
+  outputSchema: z.object({
+    title: z.string(),
+    products: z.array(ShowProductSchema),
+  }),
+  // Pure echo — the UI renders a carousel from this exact { title, products }.
+  execute: async (input) => {
+    return { title: input.title, products: input.products };
+  },
+});
+
 // All 24 verified category slugs
 const CATEGORY_SLUGS = [
   'beauty',
@@ -112,7 +162,10 @@ IMPORTANT RULES:
     ),
     totalAvailable: z.number(),
     appliedFilters: z.record(z.union([z.string(), z.number()])),
+    // hint: model-facing instruction channel (UI does not render it).
     hint: z.string().optional(),
+    // userNote: short factual end-user-toned line the UI may render verbatim.
+    userNote: z.string().optional(),
   }),
   // Mastra 1.x passes the validated input as the first argument.
   execute: async (input) => {
@@ -177,7 +230,10 @@ Do not pass \`limit\` unless the user explicitly asks for a specific number of r
     ),
     totalAvailable: z.number(),
     appliedFilters: z.record(z.union([z.string(), z.number()])),
+    // hint: model-facing instruction channel (UI does not render it).
     hint: z.string().optional(),
+    // userNote: short factual end-user-toned line the UI may render verbatim.
+    userNote: z.string().optional(),
   }),
   execute: async (input) => {
     return browseCategory(input);

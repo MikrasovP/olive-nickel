@@ -73,8 +73,13 @@ export function ProductSection({ state, output, errorText }: ProductSectionProps
         <span className="text-[0.78rem] text-faint">· {header.meta}</span>
       </div>
 
-      {output.hint && (
-        <p className="mb-2 text-[0.8rem] italic text-muted">{output.hint}</p>
+      {/*
+       * Task 3 — render the user-facing `userNote` (short factual copy), never
+       * the former model-facing `hint`, which was an instruction string and
+       * must not reach the UI.
+       */}
+      {output.userNote && (
+        <p className="mb-2 text-[0.8rem] italic text-muted">{output.userNote}</p>
       )}
 
       <ProductCarousel products={output.products} />

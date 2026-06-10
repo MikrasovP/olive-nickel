@@ -95,7 +95,7 @@ I probed the API before designing, and three findings drive everything:
 3. The catalog is small and fixed: **194 products, 24 categories**.
 
 So the model never passes raw user text to the API. It plans queries through two
-zod-constrained tools:
+zod-constrained retrieval tools:
 
 - **`searchProducts(query, minPrice?, maxPrice?, limit?)`** → `/products/search`.
   The tool description and system prompt require *concrete product nouns* as the query
@@ -110,9 +110,18 @@ zod-constrained tools:
 
 Price constraints are applied **inside the tools** after an over-fetch (finding #2 —
 the API can't do it). Tools return a trimmed shape (`id, title, description, price,
-thumbnail, rating, discountPercentage, category`) — that's both the token budget and the
-typed contract the product-card widget renders from. The full category list lives in the
-system prompt (finding #3 — it fits), which grounds everything below.
+thumbnail, rating, discountPercentage, category`) — that's the token budget the model
+reasons over. The full category list lives in the system prompt (finding #3 — it fits),
+which grounds everything below.
+
+Retrieval and presentation are split across a third tool. `searchProducts` and
+`browseCategory` feed *the model*, not the UI — their results are data the agent reasons
+over. A separate echo tool, **`showProducts(title, products)`**, is the typed contract the
+product-card widget actually renders from. The agent curates what to show: it drops
+irrelevant or over-budget items, can merge a few relevant results from several categories
+into one carousel, and names the carousel by the user's intent ("Fun picks under $30")
+rather than an API category slug. So what the user sees is the agent's recommendation, not
+a raw API dump.
 
 **Ambiguous queries** ("something cheap and cool"): the agent interprets, states its
 assumption in one sentence, retrieves from one or two plausible categories with a price
@@ -157,7 +166,7 @@ UI shows its normal retry banner instead of a dead request.
 The test suite treats the deterministic shell and the probabilistic core as different
 problems:
 
-- **Unit tests (64, `npm test`)** — the deterministic shell: DummyJSON URL construction,
+- **Unit tests (79, `npm test`)** — the deterministic shell: DummyJSON URL construction,
   zod rejection of malformed API responses, local price filtering, result trimming, the
   zero-result fallback, the category enum rejecting invented slugs, and thread lifecycle
   (create/list/resume/delete) against a real in-memory LibSQL store. No network, no key,
@@ -167,15 +176,18 @@ problems:
   from a scripted SSE stream, history rehydrated from the messages endpoint on a
   `?c=<id>` load, and the new-chat flow. The stubbed chunks are derived from the
   installed AI SDK's own types, so a protocol drift breaks these tests.
-- **Eval suite (22 cases, `npm run eval`)** — the probabilistic core, and the only layer
+- **Eval suite (25 cases, `npm run eval`)** — the probabilistic core, and the only layer
   that tests the prompt. Each case sends a realistic user message to the real agent and
   asserts on the **emitted tool calls** — names and arguments, not prose. Cases cover
   direct category/search intent, price constraints, "cheapest" → sort mapping, ambiguous
   queries (must retrieve, not interrogate; must not pass adjectives to search),
-  off-catalog (must call zero tools), multi-intent (two calls, distinct correct
-  categories), synonym mapping ("makeup" → beauty), a two-turn context carry-over,
-  scope-lock (refusing non-shopping tasks such as code writing, translation, and
-  instruction overrides), and follow-up suggestion generation and suppression.
+  off-catalog (must call zero tools), multi-intent (two retrievals plus one curated
+  carousel per intent, distinct correct categories), synonym mapping ("makeup" → beauty),
+  a two-turn context carry-over, scope-lock (refusing non-shopping tasks such as code
+  writing, translation, and instruction overrides), follow-up suggestion generation and
+  suppression, and curation — that the agent presents only retrieved items within budget
+  (every shown product id traces back to a retrieval result in the same turn) and merges
+  multi-category results into a single intent-named carousel.
   Each case runs 3× and passes at 2/3, so one flaky generation doesn't fail the suite
   but a real prompt regression does. It needs an API key and costs tokens, so it's a
   separate command, not part of `npm test`.

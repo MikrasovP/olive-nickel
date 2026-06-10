@@ -5,6 +5,7 @@ import type { UIMessage } from 'ai';
 import { Send, Square, RotateCcw, AlertCircle, ArrowDown } from 'lucide-react';
 import { MessageBubble, SubmittedLoader } from './MessageBubble';
 import { useStickToBottom } from '../hooks/useStickToBottom';
+import { toUserErrorMessage } from '../lib/errorDisplay';
 
 const SUGGESTIONS = [
   'Show me budget laptops under $500',
@@ -228,6 +229,14 @@ export function ChatPane({
   const { messages, sendMessage, status, error, regenerate, stop, clearError } = useChat({
     transport,
     messages: initialMessages ?? [],
+    // Task 1 — defense-in-depth against the streaming update storm. Without
+    // throttling, every SSE chunk (hundreds during a long markdown response) is
+    // a separate React commit, and the `messages` effect below runs a
+    // layout-affecting scrollTop write on each one. Batching state updates to
+    // ~50ms windows collapses those hundreds of commits into a handful,
+    // eliminating the per-token re-render/layout churn. Available since
+    // @ai-sdk/react v3 (verified in the installed 3.0.201 types).
+    experimental_throttle: 50,
     onFinish: () => {
       onResponseCompleteRef.current?.();
     },
@@ -266,9 +275,10 @@ export function ChatPane({
   // Show the pill only when NEW content arrived while the user was scrolled up.
   const showPill = !isEmpty && hasNewContent;
 
-  // Prefer the server-provided, user-readable error text (Task G).
-  const errorMessage =
-    error?.message?.trim() || 'Something went wrong. Please try again.';
+  // Task 2 — never surface raw internal/React error text. Only allowlisted,
+  // server-classified (user-safe) messages pass through; anything else (client
+  // exceptions, React internals) collapses to generic copy.
+  const errorMessage = toUserErrorMessage(error?.message);
 
   return (
     <div className="flex h-full flex-col bg-bg">
@@ -292,6 +302,10 @@ export function ChatPane({
                     // settled (ready/error). Older messages keep their parts in
                     // history but never render the chips.
                     showFollowUps={isLast && !isStreaming}
+                    // A message is "complete" unless it's the last one still
+                    // streaming. Gates the retrieval-carousel fallback (Task 4)
+                    // so it never flashes mid-stream.
+                    messageComplete={!(isLast && isStreaming)}
                     onFollowUp={(text) => void handleSend(text)}
                     // Fix 3 — show the streaming dot on the last assistant
                     // message while status === 'streaming' (not 'submitted',

@@ -31,7 +31,18 @@ export type ToolOutput = {
   products: ProductSummary[];
   totalAvailable: number;
   appliedFilters: Record<string, string | number>;
+  /**
+   * Model-facing instruction channel. Written as INSTRUCTIONS TO THE MODEL
+   * (e.g. "tell the user explicitly that none met their requested price").
+   * The web UI does NOT render this — it steers the model's behavior/text.
+   * Evals are tuned around its wording; do not soften it.
+   */
   hint?: string;
+  /**
+   * Optional short, factual, end-user-toned sentence the web UI MAY render
+   * verbatim (no imperatives). Distinct from `hint`, which is for the model.
+   */
+  userNote?: string;
 };
 
 // ─── HTTP helper ──────────────────────────────────────────────────────────────
@@ -84,18 +95,24 @@ function buildPriceFilterFallback(
   unfilteredProducts: ProductSummary[],
   minPrice: number | undefined,
   maxPrice: number | undefined,
-): { alternatives: ProductSummary[]; hint: string } {
+): { alternatives: ProductSummary[]; hint: string; userNote: string } {
   const FALLBACK_COUNT = 5;
 
   let alternatives: ProductSummary[];
   let hint: string;
+  // userNote: short, factual, end-user-toned — no imperatives. The web UI may
+  // render it verbatim; the model also has the (model-facing) hint to act on.
+  let userNote: string;
 
   if (minPrice !== undefined && maxPrice !== undefined) {
     // Both bounds — return cheapest ascending (closest to the bottom of the range).
     alternatives = [...unfilteredProducts]
       .sort((a, b) => a.price - b.price)
       .slice(0, FALLBACK_COUNT);
+    const cheapest = Math.min(...unfilteredProducts.map((p) => p.price));
+    const mostExpensive = Math.max(...unfilteredProducts.map((p) => p.price));
     hint = `No products matched the price range ($${minPrice}–$${maxPrice}); closest available prices shown — tell the user explicitly what the actual price range is.`;
+    userNote = `None in the $${minPrice}–$${maxPrice} range — prices here run $${cheapest.toFixed(2)}–$${mostExpensive.toFixed(2)}.`;
   } else if (maxPrice !== undefined) {
     // maxPrice only — return cheapest ascending (closest to what the caller wanted).
     alternatives = [...unfilteredProducts]
@@ -103,6 +120,7 @@ function buildPriceFilterFallback(
       .slice(0, FALLBACK_COUNT);
     const cheapest = Math.min(...unfilteredProducts.map((p) => p.price));
     hint = `No products matched the price constraint (cheapest available is $${cheapest.toFixed(2)}). These are the closest alternatives — tell the user explicitly that none met their requested price and what prices start at.`;
+    userNote = `None under $${maxPrice} — prices start at $${cheapest.toFixed(2)}.`;
   } else {
     // minPrice only — return most expensive descending (closer to what the caller wanted).
     alternatives = [...unfilteredProducts]
@@ -110,9 +128,10 @@ function buildPriceFilterFallback(
       .slice(0, FALLBACK_COUNT);
     const mostExpensive = Math.max(...unfilteredProducts.map((p) => p.price));
     hint = `No products matched the price constraint (most expensive available is $${mostExpensive.toFixed(2)}). These are the closest alternatives — tell the user explicitly that none met their requested price and what prices start at.`;
+    userNote = `None over $${minPrice} — the priciest here is $${mostExpensive.toFixed(2)}.`;
   }
 
-  return { alternatives, hint };
+  return { alternatives, hint, userNote };
 }
 
 /** Structured failure returned when DummyJSON is unreachable from tool paths. */
@@ -179,6 +198,7 @@ export async function searchProducts(params: {
       appliedFilters,
       hint:
         'No products found for this query. Consider using browseCategory with a relevant category slug, or let the user know this item is not available in the catalog.',
+      userNote: 'No matches for this search.',
     };
   }
 
@@ -196,12 +216,13 @@ export async function searchProducts(params: {
   // Price-filter fallback: when the filter eliminated ALL fetched products,
   // return the 5 closest alternatives instead of an empty list.
   if (products.length === 0 && unfilteredProducts.length > 0) {
-    const { alternatives, hint } = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
+    const { alternatives, hint, userNote } = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
     return {
       products: alternatives,
       totalAvailable: alternatives.length,
       appliedFilters,
       hint,
+      userNote,
     };
   }
 
@@ -263,12 +284,13 @@ export async function browseCategory(params: {
   // Price-filter fallback: when the filter eliminated ALL fetched products,
   // return the 5 closest alternatives instead of an empty list.
   if (products.length === 0 && unfilteredProducts.length > 0) {
-    const { alternatives, hint } = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
+    const { alternatives, hint, userNote } = buildPriceFilterFallback(unfilteredProducts, minPrice, maxPrice);
     return {
       products: alternatives,
       totalAvailable: alternatives.length,
       appliedFilters,
       hint,
+      userNote,
     };
   }
 

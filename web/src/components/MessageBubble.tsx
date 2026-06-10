@@ -3,9 +3,10 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { UIMessage } from 'ai';
 import { ProductSection } from './ProductSection';
+import { ProductCarousel } from './ProductCarousel';
 import { FollowUpChips } from './FollowUpChips';
 import { extractFollowUps } from '../lib/followUps';
-import type { ToolOutput } from '../types';
+import type { ShowProductsOutput, ToolOutput } from '../types';
 
 interface Props {
   message: UIMessage;
@@ -15,6 +16,13 @@ interface Props {
    * silently skipped (the part persists in history, just isn't shown).
    */
   showFollowUps?: boolean;
+  /**
+   * True once this message has finished streaming (i.e. it is NOT the last
+   * message still being generated). Gates the retrieval-carousel fallback so
+   * retrieval parts never flash mid-stream and then get swapped for the
+   * curated `showProducts` carousel.
+   */
+  messageComplete?: boolean;
   /** Sends a chip's text as a new user message through the normal send path. */
   onFollowUp?: (text: string) => void;
   /**
@@ -50,8 +58,48 @@ type ToolPart = {
   errorText?: string;
 };
 
-function isProductToolPart(part: { type: string }): part is ToolPart {
+/** Retrieval tools that emit a `ToolOutput` (products + appliedFilters). */
+function isRetrievalToolPart(part: { type: string }): part is ToolPart {
   return part.type === 'tool-searchProducts' || part.type === 'tool-browseCategory';
+}
+
+/** The curate-and-display tool (Task 4). Output === input ShowProductsOutput. */
+function isShowProductsPart(part: { type: string }): part is ToolPart {
+  return part.type === 'tool-showProducts';
+}
+
+/**
+ * True if the message contains a `tool-showProducts` part with a usable,
+ * output-available payload (≥1 product). When present, retrieval parts must NOT
+ * render their own carousels — the curated set is authoritative.
+ */
+function hasCuratedShowProducts(parts: ReadonlyArray<{ type: string }>): boolean {
+  return parts.some((p) => {
+    if (!isShowProductsPart(p)) return false;
+    const part = p as ToolPart;
+    if (part.state !== 'output-available') return false;
+    const out = part.output as ShowProductsOutput | undefined;
+    return !!out && Array.isArray(out.products) && out.products.length > 0;
+  });
+}
+
+/** Header (agent title + item count) for a curated `showProducts` carousel. */
+function CuratedSection({ output }: { output: ShowProductsOutput }) {
+  if (!output.products || output.products.length === 0) return null;
+  const count = output.products.length;
+  return (
+    <section className="animate-fade-in mt-3" data-testid="product-section">
+      <div className="mb-2 flex flex-wrap items-baseline gap-x-1.5">
+        <h4 className="m-0 text-sm font-semibold text-text" data-testid="section-title">
+          {output.title}
+        </h4>
+        <span className="text-[0.78rem] text-faint">
+          · {count} {count === 1 ? 'item' : 'items'}
+        </span>
+      </div>
+      <ProductCarousel products={output.products} />
+    </section>
+  );
 }
 
 /**
@@ -79,6 +127,7 @@ function AssistantMarkdown({ text }: { text: string }) {
 export function MessageBubble({
   message,
   showFollowUps = false,
+  messageComplete = false,
   onFollowUp,
   showStreamingDot = false,
 }: Props) {
@@ -101,6 +150,15 @@ export function MessageBubble({
   // when this is the last settled message. The `tool-suggestFollowUps` part is
   // otherwise excluded from the in-order render below.
   const followUps = showFollowUps ? extractFollowUps(message.parts) : [];
+
+  // Task 4 — message-level curation check. If a usable `tool-showProducts` part
+  // exists anywhere in this message, the curated set is authoritative and
+  // retrieval parts do NOT render their own carousels. The retrieval-carousel
+  // FALLBACK (graceful degradation when the model forgets to curate) only kicks
+  // in once the message has finished streaming — so retrieval carousels never
+  // flash mid-stream and then get swapped for the curated one.
+  const curated = hasCuratedShowProducts(message.parts);
+  const allowRetrievalCarousels = messageComplete && !curated;
 
   return (
     <div className="animate-fade-in flex items-start gap-2.5 pb-2">
@@ -125,7 +183,23 @@ export function MessageBubble({
                 return part.text ? <AssistantMarkdown key={i} text={part.text} /> : null;
               }
 
-              if (isProductToolPart(part)) {
+              // Curated carousel from the showProducts tool. Renders as soon as
+              // the part is output-available (during or after streaming).
+              if (isShowProductsPart(part)) {
+                if (part.state !== 'output-available') return null;
+                const out = part.output as ShowProductsOutput | undefined;
+                if (!out || !Array.isArray(out.products) || out.products.length === 0) {
+                  return null;
+                }
+                return <CuratedSection key={i} output={out} />;
+              }
+
+              if (isRetrievalToolPart(part)) {
+                // Retrieval parts only render as a fallback: after the message
+                // finishes AND when no curated showProducts part exists. This
+                // preserves parts-in-order placement while avoiding a mid-stream
+                // flash that would later be swapped for the curated carousel.
+                if (!allowRetrievalCarousels) return null;
                 return (
                   <ProductSection
                     key={i}

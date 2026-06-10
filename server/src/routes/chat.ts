@@ -107,38 +107,76 @@ function sseErrorResponse(errorText: string): Response {
  *
  * Stall protection: if no chunk arrives for STALL_TIMEOUT_MS (60 s) a
  * classified error chunk + [DONE] is enqueued and the stream is closed.
+ *
+ * Crash safety (production incident): the stall timer is a Node timer whose
+ * callback runs OUTSIDE the stream pipeline. If the consumer (browser) cancels
+ * mid-response — aborted fetch, closed tab — flush() never runs and, without
+ * the guards below, the still-armed timer later fires and calls enqueue() on a
+ * closed controller, throwing ERR_INVALID_STATE inside the timer callback. That
+ * is an uncaught exception in a timer → the whole Node process exits.
+ *
+ * Three belt-and-braces guards (all applied regardless of platform support):
+ *   1. `closed` flag — set on every terminal path (flush, terminate, cancel,
+ *      and the timer's own fire). The timer callback bails immediately if set.
+ *   2. try/catch around the timer's enqueue/terminate so a stray enqueue on a
+ *      closed controller can never escape into the runtime.
+ *   3. cancel(reason) hook — Node 22.16's TransformStream transformer DOES
+ *      support the spec `cancel` hook (verified empirically: on reader.cancel()
+ *      `cancel` fires and `flush` does not). We use it to clear the timer the
+ *      instant the consumer goes away, rather than waiting up to 60 s.
  */
-function toSSEResponse(stream: ReadableStream, logger?: { error?: (message: string, ...args: unknown[]) => void } | null): Response {
+export function toSSEResponse(
+  stream: ReadableStream,
+  logger?: { error?: (message: string, ...args: unknown[]) => void } | null,
+): Response {
   let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  // Set on any terminal path. Once true, the stall timer callback must do
+  // nothing — the controller is (or is about to be) closed.
+  let closed = false;
+
+  const clearStallTimer = (): void => {
+    if (stallTimer !== null) {
+      clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+  };
+
+  const armStallTimer = (controller: TransformStreamDefaultController<string>): void => {
+    clearStallTimer();
+    stallTimer = setTimeout(() => {
+      stallTimer = null;
+      // Guard 1: never touch a controller that has already terminated/cancelled.
+      if (closed) return;
+      // Guard 2: a timer callback must NEVER be able to crash the process.
+      try {
+        const errorText = classifyErrorMessage('ETIMEDOUT');
+        controller.enqueue(
+          `data: ${JSON.stringify({ type: 'error', errorText })}\n\n`,
+        );
+        controller.enqueue('data: [DONE]\n\n');
+        // After terminate() flush() will NOT run, so mark closed here.
+        closed = true;
+        controller.terminate();
+      } catch (err) {
+        // Controller was already closed/cancelled between the flag check and
+        // here (or terminate raced). Swallow — must not propagate out of a timer.
+        closed = true;
+        const log = logger?.error ?? console.error;
+        log('stall-timer enqueue on closed stream (suppressed)', { err });
+      }
+    }, STALL_TIMEOUT_MS);
+  };
 
   const sseStream = stream.pipeThrough(
     new TransformStream<unknown, string>({
       start(controller) {
         // Arm the stall timer as soon as we start reading.
-        stallTimer = setTimeout(() => {
-          const errorText = classifyErrorMessage('ETIMEDOUT');
-          controller.enqueue(
-            `data: ${JSON.stringify({ type: 'error', errorText })}\n\n`,
-          );
-          controller.enqueue('data: [DONE]\n\n');
-          controller.terminate();
-        }, STALL_TIMEOUT_MS);
+        armStallTimer(controller);
       },
 
       transform(part: unknown, controller: TransformStreamDefaultController<string>) {
         // Reset stall timer on every chunk.
-        if (stallTimer !== null) {
-          clearTimeout(stallTimer);
-          stallTimer = null;
-        }
-        stallTimer = setTimeout(() => {
-          const errorText = classifyErrorMessage('ETIMEDOUT');
-          controller.enqueue(
-            `data: ${JSON.stringify({ type: 'error', errorText })}\n\n`,
-          );
-          controller.enqueue('data: [DONE]\n\n');
-          controller.terminate();
-        }, STALL_TIMEOUT_MS);
+        armStallTimer(controller);
 
         // Classify mid-stream error chunks.
         if (
@@ -160,11 +198,17 @@ function toSSEResponse(stream: ReadableStream, logger?: { error?: (message: stri
       },
 
       flush(controller: TransformStreamDefaultController<string>) {
-        if (stallTimer !== null) {
-          clearTimeout(stallTimer);
-          stallTimer = null;
-        }
+        closed = true;
+        clearStallTimer();
         controller.enqueue('data: [DONE]\n\n');
+      },
+
+      // Fires when the CONSUMER cancels (aborted fetch / closed tab). flush()
+      // does not run on this path, so without clearing the timer here it would
+      // fire later and crash the process. Verified on Node 22.16.
+      cancel() {
+        closed = true;
+        clearStallTimer();
       },
     }),
   );
@@ -269,10 +313,10 @@ export const chatRouteHandler = registerApiRoute('/chat', {
             thread: threadId,
             resource: RESOURCE_ID,
           },
-          // worst path: product call(s) → fallback-hint pivot → suggestFollowUps → final text; 5 leaves
-          // one step of margin so the closing text is never silently truncated (the loop exits early
-          // on any no-tool step, so normal 3-step turns are unaffected). Eval suite already runs at 5.
-          maxSteps: 5,
+          // Worst path is now a multi-intent turn: 2 retrieval calls + 2 showProducts calls +
+          // suggestFollowUps + final text. 7 leaves margin so the closing text is never silently
+          // truncated (the loop exits early on any no-tool step, so normal turns are unaffected).
+          maxSteps: 7,
         },
         version: 'v5',
       });

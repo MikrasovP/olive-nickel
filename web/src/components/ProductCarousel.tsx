@@ -23,6 +23,25 @@ export function ProductCarousel({ products }: ProductCarouselProps) {
   const [overflowing, setOverflowing] = useState(false);
   const rafRef = useRef<number | null>(null);
 
+  /*
+   * Task 1 — equality-guarded measurement.
+   *
+   * measure() is invoked from three high-frequency sources during a streamed
+   * response: the mount effect, the scroll handler, AND a ResizeObserver that
+   * refires whenever this scroller's box changes (e.g. the outer message column
+   * reflows or a vertical scrollbar appears/disappears as tokens stream in).
+   * Previously it called all three setStates unconditionally. React bails on a
+   * re-render only when EVERY queued value is unchanged, but issuing the
+   * dispatches at all adds churn and, when coupled with layout-affecting work
+   * elsewhere (ChatPane pins scrollTop on every chunk), feeds the update storm
+   * that produced the streaming crash. We mirror the current values in refs and
+   * dispatch only the ones that actually changed, so steady-state RO/scroll
+   * fires are pure no-ops that schedule nothing.
+   */
+  const overflowingRef = useRef(false);
+  const canLeftRef = useRef(false);
+  const canRightRef = useRef(false);
+
   const measure = useCallback(() => {
     const el = scrollerRef.current;
     if (!el) return;
@@ -37,9 +56,21 @@ export function ProductCarousel({ products }: ProductCarouselProps) {
      */
     const paddingLeft = parseFloat(getComputedStyle(el).paddingLeft) || 0;
     const leftThreshold = paddingLeft + 1; // +1 for sub-pixel jitter
-    setOverflowing(over);
-    setCanLeft(el.scrollLeft > leftThreshold);
-    setCanRight(el.scrollLeft < maxScroll - 1);
+    const nextLeft = el.scrollLeft > leftThreshold;
+    const nextRight = el.scrollLeft < maxScroll - 1;
+
+    if (over !== overflowingRef.current) {
+      overflowingRef.current = over;
+      setOverflowing(over);
+    }
+    if (nextLeft !== canLeftRef.current) {
+      canLeftRef.current = nextLeft;
+      setCanLeft(nextLeft);
+    }
+    if (nextRight !== canRightRef.current) {
+      canRightRef.current = nextRight;
+      setCanRight(nextRight);
+    }
   }, []);
 
   const onScroll = useCallback(() => {

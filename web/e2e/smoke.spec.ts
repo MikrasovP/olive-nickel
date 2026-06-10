@@ -26,9 +26,18 @@
  *
  * Stored UIMessage tool part shape (from ai@6.0.199 updateToolPart):
  *   { type: 'tool-${toolName}', toolCallId, state: 'output-available', input, output }
+ *
+ * Task 4 — carousels now render from the `showProducts` echo tool:
+ *   part.type === 'tool-showProducts'
+ *   output === input === { title: string (≤60), products: ProductSummary[] (1..8) }
+ * Retrieval parts ('tool-searchProducts' / 'tool-browseCategory') no longer
+ * render carousels EXCEPT as a post-finish fallback when a finished message has
+ * retrieval products but NO showProducts part.
  */
 
 import { test, expect } from '@playwright/test';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -77,12 +86,23 @@ const MOCK_PRODUCTS = [
 ];
 
 const TOOL_CALL_ID = 'tc-laptops-001';
+const SHOW_CALL_ID = 'tc-show-001';
 const TEXT_ID = 'txt-001';
+
+// Title the showProducts (echo) tool curates — distinct from any filter-derived
+// header so tests can prove the curated agent title (not a category badge) wins.
+const CURATED_TITLE = 'Top Laptop Picks';
 
 const TOOL_OUTPUT = {
   products: MOCK_PRODUCTS,
   totalAvailable: 3,
   appliedFilters: { category: 'laptops' },
+};
+
+// showProducts output === input: { title, products }. Same trimmed product shape.
+const SHOW_OUTPUT = {
+  title: CURATED_TITLE,
+  products: MOCK_PRODUCTS,
 };
 
 /**
@@ -105,6 +125,13 @@ const STORED_MESSAGES = [
         state: 'output-available',
         input: { category: 'laptops' },
         output: TOOL_OUTPUT,
+      },
+      {
+        type: 'tool-showProducts',
+        toolCallId: SHOW_CALL_ID,
+        state: 'output-available',
+        input: SHOW_OUTPUT,
+        output: SHOW_OUTPUT,
       },
       {
         type: 'text',
@@ -152,6 +179,7 @@ function buildSSEBody(): string {
   const chunks = [
     { type: 'start', messageId: 'msg-new-1' },
     { type: 'start-step' },
+    // 1) Retrieval part — the model still calls a retrieval tool first.
     {
       type: 'tool-input-available',
       toolCallId: TOOL_CALL_ID,
@@ -162,6 +190,22 @@ function buildSSEBody(): string {
       type: 'tool-output-available',
       toolCallId: TOOL_CALL_ID,
       output: TOOL_OUTPUT,
+    },
+    { type: 'finish-step' },
+    // 2) Curated showProducts part — the model picks the set to display. This
+    //    is what now renders the carousel (retrieval parts do NOT, since a
+    //    showProducts part is present).
+    { type: 'start-step' },
+    {
+      type: 'tool-input-available',
+      toolCallId: SHOW_CALL_ID,
+      toolName: 'showProducts',
+      input: SHOW_OUTPUT,
+    },
+    {
+      type: 'tool-output-available',
+      toolCallId: SHOW_CALL_ID,
+      output: SHOW_OUTPUT,
     },
     { type: 'finish-step' },
     { type: 'start-step' },
@@ -176,6 +220,41 @@ function buildSSEBody(): string {
     { type: 'finish', finishReason: 'stop' },
   ];
 
+  return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
+}
+
+/**
+ * A retrieval-ONLY stream (no showProducts part) — exercises the fallback:
+ * the model "forgot to curate", so the retrieval carousel renders after the
+ * message finishes (graceful degradation).
+ */
+function buildRetrievalOnlySSEBody(): string {
+  const chunks = [
+    { type: 'start', messageId: 'msg-fallback-1' },
+    { type: 'start-step' },
+    {
+      type: 'tool-input-available',
+      toolCallId: TOOL_CALL_ID,
+      toolName: 'browseCategory',
+      input: { category: 'laptops' },
+    },
+    {
+      type: 'tool-output-available',
+      toolCallId: TOOL_CALL_ID,
+      output: { ...TOOL_OUTPUT, userNote: 'All three are in stock and ship free.' },
+    },
+    { type: 'finish-step' },
+    { type: 'start-step' },
+    { type: 'text-start', id: TEXT_ID },
+    {
+      type: 'text-delta',
+      id: TEXT_ID,
+      delta: 'Here are laptops from our catalog.',
+    },
+    { type: 'text-end', id: TEXT_ID },
+    { type: 'finish-step' },
+    { type: 'finish', finishReason: 'stop' },
+  ];
   return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
 }
 
@@ -229,6 +308,85 @@ function buildFollowUpsSSEBody(suggestions: string[], nonce: string): string {
     },
     { type: 'finish-step' },
     { type: 'finish', finishReason: 'stop' },
+  ];
+  return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
+}
+
+/**
+ * The incident shape (Task 1 regression): a product carousel part, then a LONG
+ * markdown response delivered as MANY tiny text-delta chunks, then a
+ * suggestFollowUps part. Used to assert zero pageerrors under heavy streaming.
+ */
+function buildHeavySSEBody(): string {
+  const longText =
+    "Here's what I found for you. Below are several strong laptop options, each with " +
+    'distinct trade-offs you should weigh before deciding:\n\n' +
+    Array.from({ length: 7 }, (_, i) =>
+      `- **Option ${i + 1}** — a detailed paragraph describing battery life, ` +
+      'performance, build quality, display brightness, ports, and overall value so ' +
+      'this single bullet spans many tokens when streamed character by character.',
+    ).join('\n') +
+    '\n\nLet me know which direction appeals and I can narrow it down further.';
+
+  const chunks: unknown[] = [
+    { type: 'start', messageId: 'msg-heavy-1' },
+    { type: 'start-step' },
+    {
+      type: 'tool-input-available',
+      toolCallId: 'tc-heavy-retrieval',
+      toolName: 'browseCategory',
+      input: { category: 'laptops' },
+    },
+    { type: 'tool-output-available', toolCallId: 'tc-heavy-retrieval', output: TOOL_OUTPUT },
+    { type: 'finish-step' },
+    { type: 'start-step' },
+    {
+      type: 'tool-input-available',
+      toolCallId: 'tc-heavy-show',
+      toolName: 'showProducts',
+      input: SHOW_OUTPUT,
+    },
+    { type: 'tool-output-available', toolCallId: 'tc-heavy-show', output: SHOW_OUTPUT },
+    { type: 'finish-step' },
+    { type: 'start-step' },
+    { type: 'text-start', id: TEXT_ID },
+  ];
+  // Hundreds of single-character text-delta chunks.
+  for (const ch of longText) {
+    chunks.push({ type: 'text-delta', id: TEXT_ID, delta: ch });
+  }
+  chunks.push(
+    { type: 'text-end', id: TEXT_ID },
+    { type: 'finish-step' },
+    { type: 'start-step' },
+    { type: 'tool-input-available', toolCallId: 'tc-heavy-fu', toolName: 'suggestFollowUps', input: {} },
+    {
+      type: 'tool-output-available',
+      toolCallId: 'tc-heavy-fu',
+      output: { suggestions: ['Show cheaper options', 'Compare battery life', 'Lightest pick?'] },
+    },
+    { type: 'finish-step' },
+    { type: 'finish', finishReason: 'stop' },
+  );
+  return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
+}
+
+/**
+ * A stream that delivers a mid-stream ERROR chunk carrying a RAW, internal
+ * (React-internals-looking) message. The UI must show generic copy, never this
+ * raw text. AI SDK v6 surfaces `{ type: 'error', errorText }` as the chat error.
+ */
+const RAW_INTERNAL_ERROR =
+  'Maximum update depth exceeded. This can happen when a component repeatedly calls setState inside componentWillUpdate or componentDidUpdate.';
+
+function buildErrorChunkSSEBody(): string {
+  const chunks = [
+    { type: 'start', messageId: 'msg-err-1' },
+    { type: 'start-step' },
+    { type: 'text-start', id: TEXT_ID },
+    { type: 'text-delta', id: TEXT_ID, delta: 'Working on it' },
+    { type: 'text-end', id: TEXT_ID },
+    { type: 'error', errorText: RAW_INTERNAL_ERROR },
   ];
   return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
 }
@@ -353,10 +511,11 @@ test.describe('Shopping Copilot smoke tests', () => {
     const cards = page.locator('article.product-card');
     await expect(cards).toHaveCount(3, { timeout: 15000 });
 
-    // Group header derived from appliedFilters.category = 'laptops' → "Laptops".
+    // Carousel now renders from the curated showProducts part, so the header is
+    // the AGENT'S title (not a category badge derived from appliedFilters).
     const sectionTitle = page.getByTestId('section-title');
     await expect(sectionTitle).toBeVisible();
-    await expect(sectionTitle).toHaveText('Laptops');
+    await expect(sectionTitle).toHaveText(CURATED_TITLE);
 
     // Product titles render.
     await expect(page.getByText('Apple MacBook Pro')).toBeVisible();
@@ -714,5 +873,130 @@ test.describe('Shopping Copilot smoke tests', () => {
     // …and the first message's chips are gone (it's no longer last).
     await expect(page.getByRole('button', { name: 'Compare battery life' })).toHaveCount(0);
     await expect(page.getByTestId('follow-up-chips')).toHaveCount(1);
+  });
+
+  // ─── Test 11 (Task 4/5a): retrieval-only fallback carousel ─────────────────
+
+  test('retrieval-only stream still renders a carousel after finish (fallback)', async ({ page }) => {
+    await page.route('**/chat', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            'x-vercel-ai-ui-message-stream': 'v1',
+          },
+          body: buildRetrievalOnlySSEBody(),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    await page.getByPlaceholder('Ask about any product…').fill('show me laptops');
+    await page.getByTitle('Send').click();
+
+    // No showProducts part → the retrieval carousel renders as the post-finish
+    // fallback, with the filter-derived header ("Laptops") and the userNote.
+    await expect(page.locator('article.product-card')).toHaveCount(3, { timeout: 15000 });
+    await expect(page.getByTestId('section-title')).toHaveText('Laptops');
+    await expect(page.getByText('All three are in stock and ship free.')).toBeVisible();
+  });
+
+  // ─── Test 12 (Task 1/5b): heavy stream produces zero pageerrors ────────────
+
+  test('heavy streamed response does not crash (no pageerror)', async ({ page }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    // Stream the heavy body incrementally over the wire so React processes many
+    // small SSE frames over time (mirrors real token streaming — route.fulfill
+    // would deliver it all at once and let React batch everything). Serve from a
+    // local HTTP server and redirect the browser's own /chat request to it.
+    const server = createServer(async (_req, res) => {
+      res.writeHead(200, {
+        'content-type': 'text/event-stream',
+        'cache-control': 'no-cache',
+        connection: 'keep-alive',
+        'x-vercel-ai-ui-message-stream': 'v1',
+        'access-control-allow-origin': '*',
+      });
+      const frames = buildHeavySSEBody().split('\n\n').filter(Boolean);
+      for (const f of frames) {
+        res.write(`${f}\n\n`);
+        await new Promise((r) => setTimeout(r, 1));
+      }
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    const sseUrl = `http://127.0.0.1:${port}/`;
+
+    try {
+      await page.route('**/chat', async (route) => {
+        if (route.request().method() === 'POST') {
+          await route.continue({ url: sseUrl });
+        } else {
+          await route.continue();
+        }
+      });
+
+      await page.goto('/');
+      await page.waitForLoadState('networkidle');
+
+      await page.getByPlaceholder('Ask about any product…').fill('show me laptops');
+      await page.getByTitle('Send').click();
+
+      // Carousel (from the curated showProducts part) + follow-up chips settle.
+      await expect(page.locator('article.product-card').first()).toBeVisible({ timeout: 20000 });
+      await expect(page.getByTestId('follow-up-chip').first()).toBeVisible({ timeout: 20000 });
+      // The full markdown body finished (last sentence present), not truncated.
+      await expect(page.getByText('narrow it down further', { exact: false })).toBeVisible({
+        timeout: 20000,
+      });
+      await page.waitForTimeout(500);
+
+      expect(pageErrors, `pageerrors: ${pageErrors.join(' | ')}`).toHaveLength(0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  // ─── Test 13 (Task 2/5c): raw internal errors are sanitized in the banner ──
+
+  test('a raw internal error is shown as generic copy, never verbatim', async ({ page }) => {
+    await page.route('**/chat', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            'x-vercel-ai-ui-message-stream': 'v1',
+          },
+          body: buildErrorChunkSSEBody(),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    await page.getByPlaceholder('Ask about any product…').fill('show me laptops');
+    await page.getByTitle('Send').click();
+
+    // Generic, user-safe copy appears…
+    await expect(
+      page.getByText('Something went wrong on our side. Please try again.'),
+    ).toBeVisible({ timeout: 15000 });
+    // …and the raw React-internals text never reaches the DOM.
+    await expect(page.getByText('Maximum update depth exceeded', { exact: false })).toHaveCount(0);
+    await expect(page.getByText('componentWillUpdate', { exact: false })).toHaveCount(0);
   });
 });

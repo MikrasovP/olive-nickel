@@ -45,7 +45,7 @@ const FIXTURE_SMALL: ToolOutput = {
   products: BASE_PRODUCTS,
   totalAvailable: 3,
   appliedFilters: { query: 'lipstick' },
-  hint: 'Showing featured products matching your search',
+  userNote: 'Top-rated matches — the Red Lipstick is the best value here.',
 };
 
 // 12-item section fixture (derive variants from the base set so the carousel

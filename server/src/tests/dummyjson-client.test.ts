@@ -591,6 +591,12 @@ describe('searchProducts: price-filter fallback (no products match constraint)',
     // hint mentions the constraint
     expect(result.hint).toBeDefined();
     expect(result.hint).toContain('cheapest available');
+    // userNote: short, factual, user-toned; names the bound and the actual floor.
+    expect(result.userNote).toBeDefined();
+    expect(result.userNote).toContain('under $500');
+    expect(result.userNote).toContain('1099');
+    // No imperative verbs — userNote is descriptive, not an instruction to the model.
+    expect(result.userNote).not.toMatch(/\btell\b/i);
     // appliedFilters is truthful
     expect(result.appliedFilters.maxPrice).toBe(500);
   });
@@ -617,6 +623,11 @@ describe('searchProducts: price-filter fallback (no products match constraint)',
     // hint mentions the constraint
     expect(result.hint).toBeDefined();
     expect(result.hint).toContain('most expensive available');
+    // userNote: names the bound and the actual ceiling.
+    expect(result.userNote).toBeDefined();
+    expect(result.userNote).toContain('over $100');
+    expect(result.userNote).toContain('60');
+    expect(result.userNote).not.toMatch(/\btell\b/i);
     // appliedFilters is truthful
     expect(result.appliedFilters.minPrice).toBe(100);
   });
@@ -645,13 +656,19 @@ describe('searchProducts: price-filter fallback (no products match constraint)',
     expect(result.hint).toBeDefined();
     expect(result.hint).toContain('50');
     expect(result.hint).toContain('200');
+    // userNote: names both bounds and the actual range floor/ceiling.
+    expect(result.userNote).toBeDefined();
+    expect(result.userNote).toContain('$50');
+    expect(result.userNote).toContain('$200');
+    expect(result.userNote).toContain('500'); // actual floor
+    expect(result.userNote).not.toMatch(/\btell\b/i);
     // appliedFilters are truthful
     expect(result.appliedFilters.minPrice).toBe(50);
     expect(result.appliedFilters.maxPrice).toBe(200);
     expect(result.totalAvailable).toBe(5);
   });
 
-  it('genuinely-empty path (no products at all) keeps original behavior', async () => {
+  it('genuinely-empty path (no products at all) keeps original behavior + user-toned note', async () => {
     vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse([])));
 
     const { searchProducts } = await import('../lib/dummyjson-client.js');
@@ -661,6 +678,8 @@ describe('searchProducts: price-filter fallback (no products match constraint)',
     expect(result.totalAvailable).toBe(0);
     // No fallback hint — uses the "no products found" hint
     expect(result.hint).toContain('No products found');
+    // userNote present on the zero-results path, short and factual.
+    expect(result.userNote).toBe('No matches for this search.');
   });
 });
 
@@ -693,6 +712,11 @@ describe('browseCategory: price-filter fallback (no products match constraint)',
     // hint mentions the constraint
     expect(result.hint).toBeDefined();
     expect(result.hint).toContain('cheapest available');
+    // userNote: short, factual, names the bound and the actual floor.
+    expect(result.userNote).toBeDefined();
+    expect(result.userNote).toContain('under $500');
+    expect(result.userNote).toContain('1099');
+    expect(result.userNote).not.toMatch(/\btell\b/i);
     // appliedFilters is truthful
     expect(result.appliedFilters.maxPrice).toBe(500);
     expect(result.totalAvailable).toBe(5);
@@ -720,6 +744,11 @@ describe('browseCategory: price-filter fallback (no products match constraint)',
     // hint mentions the constraint
     expect(result.hint).toBeDefined();
     expect(result.hint).toContain('most expensive available');
+    // userNote: names the bound and the actual ceiling.
+    expect(result.userNote).toBeDefined();
+    expect(result.userNote).toContain('over $100');
+    expect(result.userNote).toContain('30');
+    expect(result.userNote).not.toMatch(/\btell\b/i);
     expect(result.appliedFilters.minPrice).toBe(100);
   });
 
@@ -747,6 +776,12 @@ describe('browseCategory: price-filter fallback (no products match constraint)',
     expect(result.hint).toBeDefined();
     expect(result.hint).toContain('100');
     expect(result.hint).toContain('500');
+    // userNote: names both bounds and the actual range.
+    expect(result.userNote).toBeDefined();
+    expect(result.userNote).toContain('$100');
+    expect(result.userNote).toContain('$500');
+    expect(result.userNote).toContain('800'); // actual floor
+    expect(result.userNote).not.toMatch(/\btell\b/i);
     // appliedFilters are truthful
     expect(result.appliedFilters.minPrice).toBe(100);
     expect(result.appliedFilters.maxPrice).toBe(500);
@@ -764,7 +799,23 @@ describe('browseCategory: price-filter fallback (no products match constraint)',
     expect(result.totalAvailable).toBe(0);
     // No hint because there were no unfiltered products either
     expect(result.hint).toBeUndefined();
+    // No userNote on the genuinely-empty category path.
+    expect(result.userNote).toBeUndefined();
   });
+
+  it('catalog-unreachable failure carries NO userNote (model apology covers it)', async () => {
+    // Both attempts fail → catalogUnreachable. The model apologizes; the empty
+    // product list means the UI section is not rendered, so there is nothing to
+    // surface a userNote on.
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNRESET')));
+
+    const { browseCategory } = await import('../lib/dummyjson-client.js');
+    const result = await browseCategory({ category: 'laptops' });
+
+    expect(result.products).toHaveLength(0);
+    expect(result.hint).toContain('unreachable');
+    expect(result.userNote).toBeUndefined();
+  }, 10_000);
 });
 
 // ─── DummyJSON client: retry logic ────────────────────────────────────────────
