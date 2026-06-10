@@ -193,6 +193,46 @@ function buildTextOnlySSEBody(): string {
   return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
 }
 
+/**
+ * Text + a `tool-suggestFollowUps` part. Tool chunks follow the same AI SDK v6
+ * UI-stream shapes as the existing product stubs:
+ *   tool-input-start → tool-input-available → tool-output-available.
+ * Each call uses a distinct messageId / toolCallId / suggestions so we can tell
+ * the first reply's chips from the second.
+ */
+function buildFollowUpsSSEBody(suggestions: string[], nonce: string): string {
+  const chunks = [
+    { type: 'start', messageId: `msg-followups-${nonce}` },
+    { type: 'start-step' },
+    { type: 'text-start', id: `txt-${nonce}` },
+    {
+      type: 'text-delta',
+      id: `txt-${nonce}`,
+      delta: 'The MacBook Pro is a strong pick for heavy work.',
+    },
+    { type: 'text-end', id: `txt-${nonce}` },
+    {
+      type: 'tool-input-start',
+      toolCallId: `tc-followups-${nonce}`,
+      toolName: 'suggestFollowUps',
+    },
+    {
+      type: 'tool-input-available',
+      toolCallId: `tc-followups-${nonce}`,
+      toolName: 'suggestFollowUps',
+      input: {},
+    },
+    {
+      type: 'tool-output-available',
+      toolCallId: `tc-followups-${nonce}`,
+      output: { suggestions },
+    },
+    { type: 'finish-step' },
+    { type: 'finish', finishReason: 'stop' },
+  ];
+  return chunks.map(c => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
+}
+
 // ─── Test suite ───────────────────────────────────────────────────────────────
 
 test.describe('Shopping Copilot smoke tests', () => {
@@ -526,5 +566,100 @@ test.describe('Shopping Copilot smoke tests', () => {
     await page.getByTestId('confirm-delete').click();
 
     await expect(page.getByTestId('conversation-item')).toHaveCount(0, { timeout: 5000 });
+  });
+
+  // ─── Test 8: Backend failure surfaces a toast ──────────────────────────────
+
+  test('backend down on load shows an error toast that auto-dismisses', async ({ page }) => {
+    // Override the beforeEach stub: GET /api/conversations now fails with 502.
+    await page.route('**/api/conversations', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({ status: 502, contentType: 'text/plain', body: 'Bad Gateway' });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto('/');
+
+    const toast = page.getByTestId('toast');
+    await expect(toast).toBeVisible({ timeout: 5000 });
+    await expect(toast).toContainText("Couldn't load conversations — is the server running?");
+    await expect(toast).toHaveAttribute('data-variant', 'error');
+
+    // Auto-dismisses after ~5s (allow margin).
+    await expect(toast).toHaveCount(0, { timeout: 8000 });
+  });
+
+  // ─── Test 9: Follow-up suggestion chips ────────────────────────────────────
+
+  test('follow-up chips render after streaming, send on click, and clear', async ({ page }) => {
+    await page.route('**/api/conversations', async (route) => {
+      if (route.request().method() === 'GET') {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ conversations: MOCK_CONVERSATIONS }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    // /chat returns text + a suggestFollowUps part. The first reply offers a
+    // chip ("Compare battery life") that the second reply does NOT, so we can
+    // prove the old message's chips are gone after the new reply lands.
+    let chatCalls = 0;
+    await page.route('**/chat', async (route) => {
+      if (route.request().method() === 'POST') {
+        chatCalls += 1;
+        const body =
+          chatCalls === 1
+            ? buildFollowUpsSSEBody(
+                ['Show cheaper alternatives', 'Compare battery life', 'What about gaming laptops?'],
+                'a',
+              )
+            : buildFollowUpsSSEBody(['Tell me more', 'Show similar models'], 'b');
+        await route.fulfill({
+          status: 200,
+          headers: {
+            'content-type': 'text/event-stream',
+            'cache-control': 'no-cache',
+            'x-vercel-ai-ui-message-stream': 'v1',
+          },
+          body,
+        });
+      } else {
+        await route.continue();
+      }
+    });
+
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+
+    // Send the first message.
+    const textarea = page.getByPlaceholder('Ask about any product…');
+    await textarea.fill('which laptop is best?');
+    await page.getByTitle('Send').click();
+
+    // After streaming settles, the chips render on the (last) assistant message.
+    await expect(page.getByTestId('follow-up-chip')).toHaveCount(3, { timeout: 15000 });
+    await expect(page.getByRole('button', { name: 'Compare battery life' })).toBeVisible();
+    // Exactly one chip group — only the last message shows chips.
+    await expect(page.getByTestId('follow-up-chips')).toHaveCount(1);
+
+    // Clicking a chip sends its text as a new user message.
+    await page.getByRole('button', { name: 'Compare battery life' }).click();
+
+    // The new user bubble appears.
+    await expect(page.getByText('Compare battery life').last()).toBeVisible({ timeout: 10000 });
+
+    // The second reply's chips render…
+    await expect(page.getByRole('button', { name: 'Tell me more' })).toBeVisible({
+      timeout: 15000,
+    });
+    // …and the first message's chips are gone (it's no longer last).
+    await expect(page.getByRole('button', { name: 'Compare battery life' })).toHaveCount(0);
+    await expect(page.getByTestId('follow-up-chips')).toHaveCount(1);
   });
 });

@@ -3,10 +3,20 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { UIMessage } from 'ai';
 import { ProductSection } from './ProductSection';
+import { FollowUpChips } from './FollowUpChips';
+import { extractFollowUps } from '../lib/followUps';
 import type { ToolOutput } from '../types';
 
 interface Props {
   message: UIMessage;
+  /**
+   * Follow-up chips only render on the conversation's last message once
+   * streaming has settled. When false, any `tool-suggestFollowUps` part is
+   * silently skipped (the part persists in history, just isn't shown).
+   */
+  showFollowUps?: boolean;
+  /** Sends a chip's text as a new user message through the normal send path. */
+  onFollowUp?: (text: string) => void;
 }
 
 function AssistantAvatar() {
@@ -53,7 +63,7 @@ function AssistantMarkdown({ text }: { text: string }) {
   );
 }
 
-export function MessageBubble({ message }: Props) {
+export function MessageBubble({ message, showFollowUps = false, onFollowUp }: Props) {
   if (message.role === 'user') {
     return (
       <div className="animate-fade-in flex justify-end pb-1">
@@ -68,6 +78,11 @@ export function MessageBubble({ message }: Props) {
 
   // Assistant message — text and product sections render in part order.
   const hasParts = message.parts && message.parts.length > 0;
+
+  // Follow-up suggestions render once, after all text/product parts, and only
+  // when this is the last settled message. The `tool-suggestFollowUps` part is
+  // otherwise excluded from the in-order render below.
+  const followUps = showFollowUps ? extractFollowUps(message.parts) : [];
 
   return (
     <div className="animate-fade-in flex items-start gap-2.5 pb-2">
@@ -95,9 +110,15 @@ export function MessageBubble({ message }: Props) {
                 );
               }
 
+              // tool-suggestFollowUps and any unknown part type render nothing
+              // here; follow-up chips are appended once, below.
               return null;
             })
           : null}
+
+        {followUps.length > 0 && onFollowUp && (
+          <FollowUpChips suggestions={followUps} onSelect={onFollowUp} />
+        )}
       </div>
     </div>
   );

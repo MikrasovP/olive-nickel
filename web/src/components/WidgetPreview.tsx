@@ -1,4 +1,5 @@
 import { ProductSection } from './ProductSection';
+import { FollowUpChips } from './FollowUpChips';
 import type { ProductSummary, ToolOutput } from '../types';
 
 const BASE_PRODUCTS: ProductSummary[] = [
@@ -132,6 +133,21 @@ export function WidgetPreview() {
           <Label>tool-browseCategory · 12 items (hover to reveal arrows)</Label>
           <SimulatedMessage text="I found a wide range of laptops sorted by price:">
             <ProductSection state="output-available" output={FIXTURE_LARGE} />
+          </SimulatedMessage>
+        </section>
+
+        {/* Section: follow-up suggestion chips */}
+        <section className="mb-10">
+          <Label>tool-suggestFollowUps · chips</Label>
+          <SimulatedMessage text="The MacBook Pro is a strong pick for performance-heavy work.">
+            <FollowUpChips
+              suggestions={[
+                'Show cheaper alternatives',
+                'Compare battery life',
+                'What about gaming laptops?',
+              ]}
+              onSelect={() => undefined}
+            />
           </SimulatedMessage>
         </section>
 

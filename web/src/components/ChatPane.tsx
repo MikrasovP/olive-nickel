@@ -117,7 +117,11 @@ function Composer({ input, onInputChange, onSend, onStop, isStreaming }: Compose
     const el = textareaRef.current;
     if (el) {
       el.style.height = 'auto';
-      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+      const next = Math.min(el.scrollHeight, 160);
+      el.style.height = `${next}px`;
+      // Only show the scrollbar once content exceeds the max height; otherwise
+      // a permanent scrollbar appears even on a single line.
+      el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
     }
   }, [input]);
 
@@ -278,8 +282,16 @@ export function ChatPane({
             <EmptyState onSuggestion={(s) => void handleSend(s)} />
           ) : (
             <div className="mx-auto flex w-full max-w-[768px] flex-col gap-5 px-6 pb-2 pt-6">
-              {messages.map((msg) => (
-                <MessageBubble key={msg.id} message={msg} />
+              {messages.map((msg, i) => (
+                <MessageBubble
+                  key={msg.id}
+                  message={msg}
+                  // Follow-up chips only on the last message once streaming has
+                  // settled (ready/error). Older messages keep their parts in
+                  // history but never render the chips.
+                  showFollowUps={i === messages.length - 1 && !isStreaming}
+                  onFollowUp={(text) => void handleSend(text)}
+                />
               ))}
               <div className="h-px" />
             </div>
