@@ -41,7 +41,8 @@ IMPORTANT RULES:
 - The query MUST be a concrete product noun (e.g., "laptop", "lipstick", "sneakers", "watch").
 - NEVER pass intent adjectives like "cheap", "affordable", "cool", "best", or "good" as the query — they return zero results.
 - For budget/price-based requests, use browseCategory with sortBy:"price" order:"asc" and maxPrice instead.
-- For brand-agnostic category browsing, prefer browseCategory.`,
+- For brand-agnostic category browsing, prefer browseCategory.
+- Do not pass \`limit\` unless the user explicitly asks for a specific number of results.`,
   inputSchema: z.object({
     query: z
       .string()
@@ -65,10 +66,10 @@ IMPORTANT RULES:
       .number()
       .int()
       .min(1)
-      .max(12)
+      .max(20)
       .nullish()
-      .transform((v) => v ?? 8)
-      .describe('Number of results to return (default 8, max 12).'),
+      .transform((v) => v ?? 10)
+      .describe('Number of results to return (default 10, max 20). Do not pass unless the user explicitly asks for a specific number of results.'),
   }),
   outputSchema: z.object({
     products: z.array(
@@ -100,7 +101,8 @@ export const browseCategoryTool = createTool({
   description: `Browse products within a specific category from the catalog.
 Use this when the user asks about a category, wants budget/affordable options (sortBy:"price" order:"asc"),
 or when searchProducts returns no results.
-Available categories: ${CATEGORY_SLUGS.join(', ')}.`,
+Available categories: ${CATEGORY_SLUGS.join(', ')}.
+Do not pass \`limit\` unless the user explicitly asks for a specific number of results.`,
   inputSchema: z.object({
     category: CategoryEnum.describe('One of the 24 exact category slugs.'),
     // .nullish() everywhere optional: see note in searchProducts — OpenAI
@@ -129,10 +131,10 @@ Available categories: ${CATEGORY_SLUGS.join(', ')}.`,
       .number()
       .int()
       .min(1)
-      .max(12)
+      .max(20)
       .nullish()
-      .transform((v) => v ?? 8)
-      .describe('Number of results to return (default 8, max 12).'),
+      .transform((v) => v ?? 10)
+      .describe('Number of results to return (default 10, max 20). Do not pass unless the user explicitly asks for a specific number of results.'),
   }),
   outputSchema: z.object({
     products: z.array(

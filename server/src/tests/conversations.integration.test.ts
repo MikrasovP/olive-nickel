@@ -10,13 +10,25 @@
  * This avoids booting the full Mastra server (which bundles an HTTP server and requires
  * an OpenAI key), while still exercising the real @mastra/memory and @mastra/libsql
  * code paths that the route handlers call.
+ *
+ * NOTE: POST /api/conversations has been removed. threadId is now generated client-side
+ * via crypto.randomUUID() and POST /chat creates the thread on first message.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
 import { Memory } from '@mastra/memory';
 import { LibSQLStore } from '@mastra/libsql';
+import type { MastraMessageContentV2 } from '@mastra/core/agent';
 
 const RESOURCE_ID = 'local-user';
+
+/** Build a minimal MastraMessageContentV2 with a single text part. */
+function textContent(text: string): MastraMessageContentV2 {
+  return {
+    format: 2,
+    parts: [{ type: 'text' as const, text }],
+  };
+}
 
 function createTestMemory() {
   const storage = new LibSQLStore({
@@ -48,6 +60,31 @@ function formatThread(thread: {
   };
 }
 
+/**
+ * Mirror of the listConversationsRoute filter logic:
+ * exclude threads that have zero stored messages.
+ */
+async function listNonEmptyThreads(memory: Memory) {
+  const result = await memory.listThreads({
+    filter: { resourceId: RESOURCE_ID },
+    perPage: false,
+    orderBy: { field: 'updatedAt', direction: 'DESC' },
+  });
+
+  const conversations: ReturnType<typeof formatThread>[] = [];
+  for (const thread of result.threads) {
+    const recalled = await memory.recall({
+      threadId: thread.id,
+      resourceId: RESOURCE_ID,
+      perPage: false,
+    });
+    if (recalled.messages.length > 0) {
+      conversations.push(formatThread(thread));
+    }
+  }
+  return conversations;
+}
+
 // ─── Test suite ───────────────────────────────────────────────────────────────
 
 describe('Conversation routes: in-memory LibSQL store', () => {
@@ -59,15 +96,78 @@ describe('Conversation routes: in-memory LibSQL store', () => {
 
   // ─── GET /api/conversations ────────────────────────────────────────────────
 
-  describe('GET /api/conversations → listThreads', () => {
+  describe('GET /api/conversations → listThreads (excludes empty threads)', () => {
     it('returns empty conversations list when no threads exist', async () => {
-      const result = await memory.listThreads({
-        filter: { resourceId: RESOURCE_ID },
-        perPage: false,
-        orderBy: { field: 'updatedAt', direction: 'DESC' },
+      const conversations = await listNonEmptyThreads(memory);
+      expect(conversations).toEqual([]);
+    });
+
+    it('excludes a thread that has zero stored messages', async () => {
+      // Create a thread directly (simulates a client-generated UUID opened before first chat)
+      await memory.createThread({
+        threadId: 'empty-thread-id',
+        resourceId: RESOURCE_ID,
+        title: 'New chat',
       });
 
-      expect(result.threads).toEqual([]);
+      const conversations = await listNonEmptyThreads(memory);
+      // The empty thread must NOT appear in the list
+      expect(conversations.map(c => c.id)).not.toContain('empty-thread-id');
+    });
+
+    it('includes a thread once a message is saved to it', async () => {
+      const thread = await memory.createThread({
+        threadId: 'thread-with-messages',
+        resourceId: RESOURCE_ID,
+        title: 'Sunglasses chat',
+      });
+
+      // Save a message to the thread
+      await memory.saveMessages({
+        messages: [
+          {
+            id: 'msg-1',
+            role: 'user',
+            content: textContent('show me sunglasses'),
+            threadId: thread.id,
+            resourceId: RESOURCE_ID,
+            createdAt: new Date(),
+            type: 'text',
+          },
+        ],
+      });
+
+      const conversations = await listNonEmptyThreads(memory);
+      expect(conversations.map(c => c.id)).toContain('thread-with-messages');
+    });
+
+    it('returns only threads with messages when mixed threads exist', async () => {
+      const emptyThread = await memory.createThread({
+        resourceId: RESOURCE_ID,
+        title: 'Empty',
+      });
+      const messagedThread = await memory.createThread({
+        resourceId: RESOURCE_ID,
+        title: 'Has message',
+      });
+
+      await memory.saveMessages({
+        messages: [
+          {
+            id: 'msg-x',
+            role: 'user',
+            content: textContent('hello'),
+            threadId: messagedThread.id,
+            resourceId: RESOURCE_ID,
+            createdAt: new Date(),
+            type: 'text',
+          },
+        ],
+      });
+
+      const conversations = await listNonEmptyThreads(memory);
+      expect(conversations.map(c => c.id)).toContain(messagedThread.id);
+      expect(conversations.map(c => c.id)).not.toContain(emptyThread.id);
     });
 
     it('returns created threads sorted by updatedAt DESC', async () => {
@@ -75,6 +175,11 @@ describe('Conversation routes: in-memory LibSQL store', () => {
       const t1 = await memory.createThread({
         resourceId: RESOURCE_ID,
         title: 'First chat',
+      });
+
+      await memory.saveMessages({
+        messages: [{ id: 'm1', role: 'user', content: textContent('hi'), threadId: t1.id,
+          resourceId: RESOURCE_ID, createdAt: new Date() }],
       });
 
       // small wait to guarantee different updatedAt
@@ -85,15 +190,16 @@ describe('Conversation routes: in-memory LibSQL store', () => {
         title: 'Second chat',
       });
 
-      const result = await memory.listThreads({
-        filter: { resourceId: RESOURCE_ID },
-        perPage: false,
-        orderBy: { field: 'updatedAt', direction: 'DESC' },
+      await memory.saveMessages({
+        messages: [{ id: 'm2', role: 'user', content: textContent('hi'), threadId: t2.id,
+          resourceId: RESOURCE_ID, createdAt: new Date() }],
       });
 
-      expect(result.threads).toHaveLength(2);
+      const conversations = await listNonEmptyThreads(memory);
+
+      expect(conversations).toHaveLength(2);
       // Most recent first
-      const ids = result.threads.map(t => t.id);
+      const ids = conversations.map(c => c.id);
       expect(ids[0]).toBe(t2.id);
       expect(ids[1]).toBe(t1.id);
     });
@@ -103,71 +209,42 @@ describe('Conversation routes: in-memory LibSQL store', () => {
         resourceId: RESOURCE_ID,
         title: 'My Test Chat',
       });
+      await memory.saveMessages({
+        messages: [{ id: 'msg-fmt', role: 'user', content: textContent('test'), threadId: thread.id,
+          resourceId: RESOURCE_ID, createdAt: new Date() }],
+      });
 
-      const formatted = formatThread(thread);
+      const conversations = await listNonEmptyThreads(memory);
+      const formatted = conversations.find(c => c.id === thread.id)!;
 
       expect(formatted.id).toBe(thread.id);
       expect(formatted.title).toBe('My Test Chat');
       expect(typeof formatted.createdAt).toBe('string');
       expect(typeof formatted.updatedAt).toBe('string');
-      // Verify it's a valid ISO string
       expect(new Date(formatted.createdAt).toISOString()).toBe(formatted.createdAt);
     });
 
     it('defaults title to "New chat" when title is null/empty (our formatThread contract)', async () => {
-      // When Memory stores an empty or null title, formatThread fills 'New chat'
-      // LibSQLStore stores '' when no title is given; our formatThread coerces that via ?? 'New chat'
-      // (only null/undefined triggers the ??, not empty string — let's document the actual behavior)
       const thread = await memory.createThread({
         resourceId: RESOURCE_ID,
-        title: 'New chat', // explicitly set to match what chat route does
+        title: 'New chat',
+      });
+      await memory.saveMessages({
+        messages: [{ id: 'msg-nc', role: 'user', content: textContent('test'), threadId: thread.id,
+          resourceId: RESOURCE_ID, createdAt: new Date() }],
       });
 
-      const formatted = formatThread(thread);
+      const conversations = await listNonEmptyThreads(memory);
+      const formatted = conversations.find(c => c.id === thread.id)!;
       expect(formatted.title).toBe('New chat');
     });
   });
 
-  // ─── POST /api/conversations ───────────────────────────────────────────────
-
-  describe('POST /api/conversations → createThread', () => {
-    it('creates a thread and returns it with a generated id', async () => {
-      const thread = await memory.createThread({
-        resourceId: RESOURCE_ID,
-        title: 'New chat',
-      });
-
-      expect(thread.id).toBeDefined();
-      expect(typeof thread.id).toBe('string');
-      expect(thread.id.length).toBeGreaterThan(0);
-    });
-
-    it('created thread appears in subsequent listThreads', async () => {
-      const created = await memory.createThread({
-        resourceId: RESOURCE_ID,
-        title: 'New chat',
-      });
-
-      const result = await memory.listThreads({
-        filter: { resourceId: RESOURCE_ID },
-        perPage: false,
-        orderBy: { field: 'updatedAt', direction: 'DESC' },
-      });
-
-      expect(result.threads.map(t => t.id)).toContain(created.id);
-    });
-
-    it('creates thread with specific threadId', async () => {
-      const specificId = 'test-thread-id-123';
-      const thread = await memory.createThread({
-        threadId: specificId,
-        resourceId: RESOURCE_ID,
-        title: 'Specific ID chat',
-      });
-
-      expect(thread.id).toBe(specificId);
-    });
-  });
+  // ─── NOTE: POST /api/conversations is removed ──────────────────────────────
+  // Thread creation now happens in POST /chat (create-if-missing) using a
+  // client-side UUID generated via crypto.randomUUID().
+  // The thread-creation memory behavior is tested inline above and via the
+  // chat route title-update tests below.
 
   // ─── GET /api/conversations/:id/messages ──────────────────────────────────
 
@@ -187,9 +264,15 @@ describe('Conversation routes: in-memory LibSQL store', () => {
       expect(result.messages).toEqual([]);
     });
 
-    it('returns 404-equivalent when thread does not exist', async () => {
-      const thread = await memory.getThreadById({ threadId: 'nonexistent-id-xyz' });
+    it('returns empty messages array for a thread that does not exist yet (no 404)', async () => {
+      // The frontend opens client-generated UUIDs before the first message,
+      // so the route must return {messages: []} instead of 404.
+      // Simulate this by checking that recall on an unknown ID returns empty
+      // (after checking getThreadById returns null — the route skips recall
+      // and returns [] directly in this case).
+      const thread = await memory.getThreadById({ threadId: 'client-uuid-not-yet-created' });
       expect(thread).toBeNull();
+      // Route returns { messages: [] } without calling recall when thread is null.
     });
 
     it('getThreadById returns the thread when it exists', async () => {
@@ -296,6 +379,36 @@ describe('Conversation routes: in-memory LibSQL store', () => {
       const updated = await memory.getThreadById({ threadId: thread.id });
       expect(updated!.title).toBe(truncated);
       expect(updated!.title!.length).toBeLessThanOrEqual(60);
+    });
+  });
+
+  // ─── Thread creation mirrors POST /chat create-if-missing logic ───────────
+
+  describe('POST /chat create-if-missing (threadId now client-generated)', () => {
+    it('creates a thread with a specific UUID (as POST /chat does)', async () => {
+      const specificId = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
+      const thread = await memory.createThread({
+        threadId: specificId,
+        resourceId: RESOURCE_ID,
+        title: 'New chat',
+      });
+
+      expect(thread.id).toBe(specificId);
+    });
+
+    it('created thread appears in subsequent listThreads', async () => {
+      const created = await memory.createThread({
+        resourceId: RESOURCE_ID,
+        title: 'New chat',
+      });
+
+      const result = await memory.listThreads({
+        filter: { resourceId: RESOURCE_ID },
+        perPage: false,
+        orderBy: { field: 'updatedAt', direction: 'DESC' },
+      });
+
+      expect(result.threads.map(t => t.id)).toContain(created.id);
     });
   });
 });

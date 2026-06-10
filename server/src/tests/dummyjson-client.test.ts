@@ -68,12 +68,12 @@ describe('DummyJSON client: URL construction', () => {
     const { searchProducts } = await import('../lib/dummyjson-client.js');
     await searchProducts({ query: 'lipstick', limit: 5 });
 
-    expect(fetchMock).toHaveBeenCalledOnce();
+    // fetch is called at most twice (initial + optional retry); first call is the real one
     const url = fetchMock.mock.calls[0][0] as string;
     expect(url).toContain('https://dummyjson.com/products/search');
     expect(url).toContain('q=lipstick');
     expect(url).toContain(`select=${SELECT_FIELDS}`);
-    expect(url).toContain('limit=20'); // always over-fetches 20 for search
+    expect(url).toContain('limit=20'); // always over-fetches ≥20 for search
   });
 
   it('encodes query string characters in search URL', async () => {
@@ -121,12 +121,13 @@ describe('DummyJSON client: URL construction', () => {
     expect(url).toContain('limit=20');
   });
 
-  it('uses cap limit (not 20) when no price filters in browseCategory', async () => {
+  it('uses cap limit (at least 20) when no price filters in browseCategory', async () => {
     const { browseCategory } = await import('../lib/dummyjson-client.js');
     await browseCategory({ category: 'smartphones', limit: 5 });
 
     const url = fetchMock.mock.calls[0][0] as string;
-    expect(url).toContain('limit=5');
+    // fetchLimit = Math.max(20, cap=5) = 20
+    expect(url).toContain('limit=20');
   });
 });
 
@@ -160,7 +161,7 @@ describe('DummyJSON client: timeout/abort', () => {
     expect(signal?.aborted).toBe(false);
   });
 
-  it('rejects with AbortError when fetch hangs for > 5s', async () => {
+  it('returns structured failure when fetch hangs for > 5s (both attempts time out)', async () => {
     vi.useFakeTimers();
 
     let abortCalled = false;
@@ -179,10 +180,16 @@ describe('DummyJSON client: timeout/abort', () => {
     const { searchProducts } = await import('../lib/dummyjson-client.js');
     const promise = searchProducts({ query: 'laptop' });
 
-    // Advance time past the 5s timeout
-    vi.advanceTimersByTime(5100);
+    // Advance past both the 5 s abort timeout and the 300 ms retry delay, then
+    // past the second 5 s abort timeout. advanceTimersByTimeAsync flushes
+    // microtasks between each tick so promise chains resolve correctly.
+    await vi.advanceTimersByTimeAsync(15000);
 
-    await expect(promise).rejects.toThrow();
+    // The AbortError is caught by fetchJSONWithRetry; after both attempts fail
+    // searchProducts returns the structured "unreachable" response.
+    const result = await promise;
+    expect(result.products).toEqual([]);
+    expect(result.hint).toContain('unreachable');
     expect(abortCalled).toBe(true);
 
     vi.useRealTimers();
@@ -220,11 +227,15 @@ describe('DummyJSON client: Zod schema rejects malformed responses', () => {
     await expect(searchProducts({ query: 'laptop' })).rejects.toThrow();
   });
 
-  it('throws on HTTP error status', async () => {
+  it('returns structured failure on HTTP error status (via retry path)', async () => {
+    // Both attempts return HTTP 500, so fetchJSONWithRetry returns null and
+    // searchProducts returns the structured "unreachable" failure instead of throwing.
     vi.stubGlobal('fetch', makeFetchMock({}, 500));
     const { searchProducts } = await import('../lib/dummyjson-client.js');
-    await expect(searchProducts({ query: 'laptop' })).rejects.toThrow('DummyJSON HTTP 500');
-  });
+    const result = await searchProducts({ query: 'laptop' });
+    expect(result.products).toEqual([]);
+    expect(result.hint).toContain('unreachable');
+  }, 10_000);
 });
 
 // ─── DummyJSON client: field mapping ──────────────────────────────────────────
@@ -333,7 +344,7 @@ describe('searchProducts: over-fetch + local price filtering', () => {
     expect(result.products[0].id).toBe(2);
   });
 
-  it('trims results to the limit cap (default 8)', async () => {
+  it('trims results to the limit cap (default 10)', async () => {
     const products = Array.from({ length: 15 }, (_, i) =>
       makeProduct({ id: i + 1, title: `Product ${i + 1}` }),
     );
@@ -342,19 +353,19 @@ describe('searchProducts: over-fetch + local price filtering', () => {
     const { searchProducts } = await import('../lib/dummyjson-client.js');
     const result = await searchProducts({ query: 'stuff' });
 
-    expect(result.products.length).toBeLessThanOrEqual(8);
+    expect(result.products.length).toBeLessThanOrEqual(10);
   });
 
-  it('trims to custom limit (max 12)', async () => {
-    const products = Array.from({ length: 20 }, (_, i) =>
+  it('trims to custom limit (max 20)', async () => {
+    const products = Array.from({ length: 25 }, (_, i) =>
       makeProduct({ id: i + 1, title: `Product ${i + 1}` }),
     );
     vi.stubGlobal('fetch', makeFetchMock(makeProductListResponse(products, 100)));
 
     const { searchProducts } = await import('../lib/dummyjson-client.js');
-    const result = await searchProducts({ query: 'stuff', limit: 15 }); // over max → capped to 12
+    const result = await searchProducts({ query: 'stuff', limit: 25 }); // over max → capped to 20
 
-    expect(result.products.length).toBeLessThanOrEqual(12);
+    expect(result.products.length).toBeLessThanOrEqual(20);
   });
 
   it('includes appliedFilters in result', async () => {
@@ -548,5 +559,85 @@ describe('browseCategoryTool: category enum validation', () => {
 
     const r3 = schema['~standard'].validate({ category: 'beauty' });
     expect(r3.issues).toBeUndefined();
+  });
+});
+
+// ─── DummyJSON client: retry logic ────────────────────────────────────────────
+
+describe('DummyJSON client: retry on fetch failure', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns structured failure when fetch rejects twice', async () => {
+    // Use real timers: mockRejectedValue resolves synchronously, so the 300 ms
+    // retry delay is the only real wait.  No fake timers needed.
+    const fetchMock = vi.fn().mockRejectedValue(new Error('ECONNRESET: connection reset'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { searchProducts } = await import('../lib/dummyjson-client.js');
+    const result = await searchProducts({ query: 'laptop' });
+
+    expect(result.products).toEqual([]);
+    expect(result.totalAvailable).toBe(0);
+    expect(result.hint).toContain('unreachable');
+  }, 10_000);
+
+  it('returns normal result when fetch fails once then succeeds', async () => {
+    const product = makeProduct({ id: 7, title: 'Good Laptop' });
+    let callCount = 0;
+    const fetchMock = vi.fn().mockImplementation(() => {
+      callCount++;
+      if (callCount === 1) {
+        return Promise.reject(new Error('ECONNRESET: temporary failure'));
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => makeProductListResponse([product]),
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { searchProducts } = await import('../lib/dummyjson-client.js');
+    const result = await searchProducts({ query: 'laptop' });
+
+    expect(result.products).toHaveLength(1);
+    expect(result.products[0].id).toBe(7);
+    expect(result.hint).toBeUndefined();
+  }, 10_000);
+});
+
+// ─── error-messages: classification ──────────────────────────────────────────
+
+describe('classifyErrorMessage: maps raw strings to user-readable messages', () => {
+  it('classifies 429 rate limit errors', async () => {
+    const { classifyErrorMessage } = await import('../lib/error-messages.js');
+    expect(classifyErrorMessage('Error 429: Too Many Requests')).toContain('usage limit');
+    expect(classifyErrorMessage('rate limit exceeded')).toContain('usage limit');
+    expect(classifyErrorMessage('insufficient_quota')).toContain('usage limit');
+    expect(classifyErrorMessage('You exceeded your quota')).toContain('usage limit');
+  });
+
+  it('classifies 401 auth errors', async () => {
+    const { classifyErrorMessage } = await import('../lib/error-messages.js');
+    expect(classifyErrorMessage('Error 401: Unauthorized')).toContain('credentials');
+    expect(classifyErrorMessage('invalid api_key provided')).toContain('credentials');
+    expect(classifyErrorMessage('Incorrect API key')).toContain('credentials');
+  });
+
+  it('classifies connectivity errors', async () => {
+    const { classifyErrorMessage } = await import('../lib/error-messages.js');
+    expect(classifyErrorMessage('ECONNRESET: connection reset by peer')).toContain("reach the AI service");
+    expect(classifyErrorMessage('ENOTFOUND api.openai.com')).toContain("reach the AI service");
+    expect(classifyErrorMessage('ETIMEDOUT')).toContain("reach the AI service");
+    expect(classifyErrorMessage('ECONNREFUSED 127.0.0.1:11434')).toContain("reach the AI service");
+    expect(classifyErrorMessage('fetch failed')).toContain("reach the AI service");
+    expect(classifyErrorMessage('Cannot connect to server')).toContain("reach the AI service");
+  });
+
+  it('returns fallback for unknown errors', async () => {
+    const { classifyErrorMessage } = await import('../lib/error-messages.js');
+    expect(classifyErrorMessage('some unexpected error happened')).toContain('went wrong');
+    expect(classifyErrorMessage('')).toContain('went wrong');
   });
 });

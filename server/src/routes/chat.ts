@@ -1,10 +1,46 @@
 import { registerApiRoute } from '@mastra/core/server';
 import { handleChatStream } from '@mastra/ai-sdk';
 import type { Context } from 'hono';
+import { z } from 'zod';
 import { shoppingMemory } from '../agent/shopping-agent.js';
+import { classifyErrorMessage } from '../lib/error-messages.js';
 
 const RESOURCE_ID = 'local-user';
 const MAX_TITLE_LEN = 60;
+const STALL_TIMEOUT_MS = 60_000;
+
+// ─── Request body schema ──────────────────────────────────────────────────────
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const ChatMessagePartSchema = z.object({
+  type: z.string(),
+  text: z.string().optional(),
+});
+
+const ChatMessageSchema = z.object({
+  role: z.string(),
+  parts: z.array(ChatMessagePartSchema).optional(),
+  id: z.string().optional(),
+});
+
+const ChatRequestSchema = z
+  .object({
+    threadId: z
+      .string()
+      .regex(UUID_REGEX, 'threadId must be a valid UUID (e.g. generated via crypto.randomUUID()).'),
+    messages: z.array(ChatMessageSchema).min(1, 'messages must be a non-empty array.'),
+  })
+  .passthrough();
+
+/**
+ * Max combined text length of the last user message.
+ * Keeps context manageable and prevents abuse.
+ */
+const MAX_USER_MESSAGE_CHARS = 2000;
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
  * Extracts the first user message text from an AI SDK v5 UIMessage array.
@@ -26,16 +62,108 @@ function extractFirstUserText(
 }
 
 /**
- * Wraps a V5UIMessageStream (ReadableStream of JSON objects) into an SSE HTTP Response,
- * mimicking @mastra/ai-sdk's internal createUIMessageStreamResponse.
+ * Returns the combined character length of all text parts in the LAST user
+ * message. This is what we validate against MAX_USER_MESSAGE_CHARS.
  */
-function toSSEResponse(stream: ReadableStream): Response {
+function lastUserMessageLength(
+  messages: Array<{
+    role: string;
+    parts?: Array<{ type: string; text?: string }>;
+  }>,
+): number {
+  const userMessages = messages.filter((m) => m.role === 'user');
+  if (userMessages.length === 0) return 0;
+  const last = userMessages[userMessages.length - 1];
+  if (!last.parts) return 0;
+  return last.parts
+    .filter((p) => p.type === 'text' && typeof p.text === 'string')
+    .reduce((acc, p) => acc + (p.text?.length ?? 0), 0);
+}
+
+/**
+ * Build a framed SSE error response — the same format the frontend expects for
+ * both pre-stream errors (thrown before streaming) and mid-stream errors.
+ *
+ * Status is always 200 so the browser reads the stream body.
+ */
+function sseErrorResponse(errorText: string): Response {
+  const body = `data: ${JSON.stringify({ type: 'error', errorText })}\n\ndata: [DONE]\n\n`;
+  return new Response(body, {
+    status: 200,
+    headers: {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache',
+      'x-vercel-ai-ui-message-stream': 'v1',
+    },
+  });
+}
+
+/**
+ * Wraps a V5UIMessageStream (ReadableStream of JSON objects) into an SSE HTTP
+ * Response, mimicking @mastra/ai-sdk's internal createUIMessageStreamResponse.
+ *
+ * Mid-stream errors are intercepted and their errorText is classified into a
+ * user-readable message; the raw error is logged server-side.
+ *
+ * Stall protection: if no chunk arrives for STALL_TIMEOUT_MS (60 s) a
+ * classified error chunk + [DONE] is enqueued and the stream is closed.
+ */
+function toSSEResponse(stream: ReadableStream, logger?: { error?: (message: string, ...args: unknown[]) => void } | null): Response {
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+
   const sseStream = stream.pipeThrough(
-    new TransformStream({
+    new TransformStream<unknown, string>({
+      start(controller) {
+        // Arm the stall timer as soon as we start reading.
+        stallTimer = setTimeout(() => {
+          const errorText = classifyErrorMessage('ETIMEDOUT');
+          controller.enqueue(
+            `data: ${JSON.stringify({ type: 'error', errorText })}\n\n`,
+          );
+          controller.enqueue('data: [DONE]\n\n');
+          controller.terminate();
+        }, STALL_TIMEOUT_MS);
+      },
+
       transform(part: unknown, controller: TransformStreamDefaultController<string>) {
+        // Reset stall timer on every chunk.
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer);
+          stallTimer = null;
+        }
+        stallTimer = setTimeout(() => {
+          const errorText = classifyErrorMessage('ETIMEDOUT');
+          controller.enqueue(
+            `data: ${JSON.stringify({ type: 'error', errorText })}\n\n`,
+          );
+          controller.enqueue('data: [DONE]\n\n');
+          controller.terminate();
+        }, STALL_TIMEOUT_MS);
+
+        // Classify mid-stream error chunks.
+        if (
+          part !== null &&
+          typeof part === 'object' &&
+          (part as Record<string, unknown>)['type'] === 'error'
+        ) {
+          const raw =
+            String((part as Record<string, unknown>)['errorText'] ?? '');
+          logger?.error?.('mid-stream error from Mastra', { raw });
+          const userText = classifyErrorMessage(raw);
+          controller.enqueue(
+            `data: ${JSON.stringify({ type: 'error', errorText: userText })}\n\n`,
+          );
+          return;
+        }
+
         controller.enqueue(`data: ${JSON.stringify(part)}\n\n`);
       },
+
       flush(controller: TransformStreamDefaultController<string>) {
+        if (stallTimer !== null) {
+          clearTimeout(stallTimer);
+          stallTimer = null;
+        }
         controller.enqueue('data: [DONE]\n\n');
       },
     }),
@@ -53,29 +181,59 @@ function toSSEResponse(stream: ReadableStream): Response {
   });
 }
 
+// ─── Route handler ────────────────────────────────────────────────────────────
+
 export const chatRouteHandler = registerApiRoute('/chat', {
   method: 'POST',
   requiresAuth: false,
   handler: async (c: Context) => {
     const mastra = c.get('mastra') as import('@mastra/core').Mastra;
+    const logger = mastra.getLogger();
 
-    const body = (await c.req.json()) as {
+    // ── Reject obviously oversized bodies before JSON parsing ─────────────────
+    const contentLength = Number(c.req.header('content-length') ?? '0');
+    if (contentLength > 100_000) {
+      return sseErrorResponse(
+        'Your request is too large. Please shorten your message and try again.',
+      );
+    }
+
+    // ── Parse & validate the request body ─────────────────────────────────────
+    let rawBody: unknown;
+    try {
+      rawBody = await c.req.json();
+    } catch {
+      return sseErrorResponse('Invalid JSON in request body.');
+    }
+
+    const parsed = ChatRequestSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      const field = firstIssue?.path?.join('.') ?? 'request';
+      const msg = firstIssue?.message ?? 'Invalid request.';
+      return sseErrorResponse(`Invalid ${field}: ${msg}`);
+    }
+
+    const body = parsed.data as {
+      threadId: string;
       messages: Array<{
         role: string;
         parts?: Array<{ type: string; text?: string }>;
         id?: string;
       }>;
-      threadId: string;
       [key: string]: unknown;
     };
-
     const { messages, threadId, ...rest } = body;
 
-    if (!threadId) {
-      return c.json({ error: 'threadId is required' }, 400);
+    // ── Validate last user message length ─────────────────────────────────────
+    const lastLen = lastUserMessageLength(messages);
+    if (lastLen > MAX_USER_MESSAGE_CHARS) {
+      return sseErrorResponse(
+        'Your message is too long — please keep it under 2,000 characters.',
+      );
     }
 
-    // Ensure the thread exists, create if it doesn't (first-time message)
+    // ── Ensure the thread exists; create if first-time message ────────────────
     let thread = await shoppingMemory.getThreadById({ threadId });
     if (!thread) {
       thread = await shoppingMemory.createThread({
@@ -85,7 +243,7 @@ export const chatRouteHandler = registerApiRoute('/chat', {
       });
     }
 
-    // Set thread title from the first user message if title is still default
+    // ── Set thread title from the first user message if still default ─────────
     if (thread.title === 'New chat' || !thread.title) {
       const firstUserText = extractFirstUserText(messages);
       if (firstUserText) {
@@ -116,22 +274,14 @@ export const chatRouteHandler = registerApiRoute('/chat', {
         version: 'v5',
       });
 
-      return toSSEResponse(stream);
+      return toSSEResponse(stream, logger);
     } catch (err) {
       // Errors thrown before the stream exists (agent lookup, synchronous
       // stream setup) get the same SSE framing as mid-stream errors, so the
       // client always surfaces them through its normal error state.
-      mastra.getLogger()?.error?.('chat route failed before streaming', { err });
-      const message = err instanceof Error ? err.message : 'Failed to start chat stream';
-      const body = `data: ${JSON.stringify({ type: 'error', errorText: message })}\n\ndata: [DONE]\n\n`;
-      return new Response(body, {
-        status: 200,
-        headers: {
-          'content-type': 'text/event-stream',
-          'cache-control': 'no-cache',
-          'x-vercel-ai-ui-message-stream': 'v1',
-        },
-      });
+      logger?.error?.('chat route failed before streaming', { err });
+      const raw = err instanceof Error ? err.message : 'Failed to start chat stream';
+      return sseErrorResponse(classifyErrorMessage(raw));
     }
   },
 });

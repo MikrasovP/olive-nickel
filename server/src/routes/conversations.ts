@@ -33,25 +33,30 @@ export const listConversationsRoute = registerApiRoute('/api/conversations', {
       orderBy: { field: 'updatedAt', direction: 'DESC' },
     });
 
-    const conversations = result.threads.map(formatThread);
+    // Filter out threads that have zero stored messages.
+    // This is an N+1 query (one recall per thread), which is acceptable at this
+    // scale because conversation counts will be small (single user, local DB).
+    // Known trade-off: at scale, add a denormalised message-count column.
+    const conversations: ReturnType<typeof formatThread>[] = [];
+    for (const thread of result.threads) {
+      const recalled = await shoppingMemory.recall({
+        threadId: thread.id,
+        resourceId: RESOURCE_ID,
+        perPage: false,
+      });
+      if (recalled.messages.length > 0) {
+        conversations.push(formatThread(thread));
+      }
+    }
+
     return c.json({ conversations });
   },
 });
 
-// ─── POST /api/conversations ──────────────────────────────────────────────────
-
-export const createConversationRoute = registerApiRoute('/api/conversations', {
-  method: 'POST',
-  requiresAuth: false,
-  handler: async (c: Context) => {
-    const thread = await shoppingMemory.createThread({
-      resourceId: RESOURCE_ID,
-      title: 'New chat',
-    });
-
-    return c.json({ conversation: formatThread(thread) }, 201);
-  },
-});
+// NOTE: POST /api/conversations has been removed.
+// The frontend now generates threadIds client-side via crypto.randomUUID() and
+// POST /chat creates the thread on first message. There is intentionally no
+// server-side creation endpoint.
 
 // ─── GET /api/conversations/:id/messages ─────────────────────────────────────
 
@@ -61,10 +66,12 @@ export const getConversationMessagesRoute = registerApiRoute('/api/conversations
   handler: async (c: Context) => {
     const threadId = c.req.param('id') as string;
 
-    // Verify the thread exists
+    // Return an empty messages array when the thread doesn't exist yet.
+    // The frontend opens client-generated UUIDs before the first message is
+    // sent, so a 404 here would break the initial page load.
     const thread = await shoppingMemory.getThreadById({ threadId });
     if (!thread) {
-      return c.json({ error: 'Thread not found' }, 404);
+      return c.json({ messages: [] });
     }
 
     const result = await shoppingMemory.recall({

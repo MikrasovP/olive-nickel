@@ -2,7 +2,6 @@ import { Mastra } from '@mastra/core';
 import { shoppingAgent, shoppingMemory } from '../agent/shopping-agent.js';
 import {
   listConversationsRoute,
-  createConversationRoute,
   getConversationMessagesRoute,
   deleteConversationRoute,
 } from '../routes/conversations.js';
@@ -55,8 +54,9 @@ export const mastra = new Mastra({
       // Custom /chat route with thread-bound memory
       chatRouteHandler,
       // Conversation management routes
+      // NOTE: POST /api/conversations is removed — threadId is now generated
+      // client-side (crypto.randomUUID()) and POST /chat creates-if-missing.
       listConversationsRoute,
-      createConversationRoute,
       getConversationMessagesRoute,
       deleteConversationRoute,
     ],
