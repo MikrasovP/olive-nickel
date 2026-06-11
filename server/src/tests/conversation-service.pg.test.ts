@@ -1,8 +1,8 @@
 /**
- * Integration tests: the REAL conversation-service functions against a real
- * Memory + PostgresStore. Gated on DATABASE_URL (loaded from server/.env via the
- * vitest setup file). Runs against a dedicated `shopping_copilot_test` database
- * so the dev DB is never touched; created threads are cleaned up between tests.
+ * Storage contract tests: the REAL conversation-service functions against a real
+ * Memory + PostgresStore. Run via `npm run test:integration` — Postgres is a hard
+ * requirement (no skipping). Uses a dedicated `shopping_copilot_test` database so
+ * the dev DB is never touched; created threads are cleaned up between tests.
  */
 
 import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
@@ -34,7 +34,11 @@ async function postgresReachable(): Promise<boolean> {
   }
 }
 
-const PG_AVAILABLE = await postgresReachable();
+if (!(await postgresReachable())) {
+  throw new Error(
+    'Postgres is unreachable. Storage contract tests never skip — start the database with `docker compose up -d`.',
+  );
+}
 
 function testDbUrl(): string {
   const url = new URL(DEV_URL);
@@ -58,7 +62,7 @@ function textContent(text: string): MastraMessageContentV2 {
   return { format: 2, parts: [{ type: 'text' as const, text }] };
 }
 
-describe.skipIf(!PG_AVAILABLE)('conversation-service against Postgres', () => {
+describe('conversation-service against Postgres', () => {
   let memory: Memory;
   let storage: PostgresStore;
   let store: ThreadStore;

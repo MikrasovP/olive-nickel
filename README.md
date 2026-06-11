@@ -26,12 +26,16 @@ compose command in the error if the database is missing.
 Tests:
 
 ```bash
-npm test              # server + web unit tests; storage-integration tests auto-run when Postgres is up
-npm run lint          # ESLint in both packages (incl. a 500-line max-lines cap)
-npm run test:e2e      # Playwright UI-integration suite (backend mocked)
-npm run test:e2e:full # full-stack smoke: real stack, nothing mocked — needs `npm run dev` + Postgres + API key
-npm run eval          # LLM eval suite — requires OPENAI_API_KEY, costs tokens
+npm test                 # unit tests, server + web — fast, deterministic, no services
+npm run test:integration # storage contract vs real Postgres — needs docker compose up -d; fails loudly, never skips
+npm run lint             # ESLint in both packages (incl. a 500-line max-lines cap)
+npm run test:e2e         # Playwright UI-integration suite (backend mocked)
+npm run test:e2e:full    # full-stack smoke: real stack, nothing mocked — needs `npm run dev` + Postgres + API key
+npm run eval             # LLM eval suite — requires OPENAI_API_KEY, costs tokens
 ```
+
+Every command always runs the same set: nothing skips or expands based on what
+happens to be running.
 
 ## Architecture & framework choice
 
@@ -173,15 +177,16 @@ problems:
   typed against a narrow storage interface, so it's testable against an in-memory fake),
   and shared mocks live in dedicated fixture modules, not inline in specs. No network,
   no key, runs in CI on every change.
-- **Storage integration (4 tests, included in `npm test`)** — the same service functions
-  against a real Postgres: a dedicated `shopping_copilot_test` database on the
-  docker-compose instance, never the dev data. Skipped automatically when the database
-  is unreachable, so `npm test` stays runnable anywhere. This is deliberately *not* a
+- **Storage contract (4 tests, `npm run test:integration`)** — the same service
+  functions against a real Postgres: a dedicated `shopping_copilot_test` database on
+  the docker-compose instance, never the dev data. A separate, explicit command:
+  Postgres is a hard requirement and the suite fails loudly rather than skipping —
+  a command should always run the same tests. This is deliberately *not* a
   duplicate of the unit suite: the unit tests verify my logic against an in-memory fake
   of the storage interface, and these four verify the assumptions that fake encodes —
   real ordering, real persistence, real SQL semantics. If the fake and the database
   ever disagree, this thin layer is what catches it.
-- **UI integration (13 Playwright tests, `npm run test:e2e`)** — the rendering contract,
+- **UI integration (14 Playwright tests, `npm run test:e2e`)** — the rendering contract,
   with the backend mocked: suggestion chips on the empty state, product cards rendered
   from a scripted SSE stream, history rehydrated from the messages endpoint on a
   `?c=<id>` load, the new-chat and delete flows, and streaming edge cases (a heavy
@@ -214,11 +219,11 @@ but this is the intended wiring):
 
 | Layer | Cost | When |
 |---|---|---|
-| lint + typecheck + unit (server & web) | seconds, free | every commit locally; CI on every push |
-| Storage integration | seconds, needs Postgres | with `npm test` when Postgres is up; in CI, **required** via a Postgres service container (no silent skip) |
-| UI integration (Playwright, mocked) | ~25s, free | CI on every push/PR |
-| Full-stack smoke | ~20s, spends tokens, needs the stack | manually before submission/deploy |
-| Evals | ~$1, minutes | on any prompt/tool change; nightly if this were production |
+| `npm test` + `lint` + `typecheck` | seconds, free | locally on every commit; CI on every push |
+| `npm run test:integration` | seconds, needs Postgres | locally when storage code changes; CI on every push, against a Postgres service container |
+| `npm run test:e2e` (mocked) | ~25s, free | CI on every push/PR |
+| `npm run test:e2e:full` | ~20s, spends tokens, needs the stack | manually before submission; on merge to main against staging, if this had a pipeline |
+| `npm run eval` | ~$1, minutes | on any change to the prompt or tools (CI path filter on `src/agent/`/`src/tools/`); nightly in production |
 
 On tooling: **Vitest** runs every deterministic layer in both packages plus the eval
 harness — one runner and one assertion API across the whole repo, with native ESM/TS
