@@ -176,7 +176,11 @@ problems:
 - **Storage integration (4 tests, included in `npm test`)** — the same service functions
   against a real Postgres: a dedicated `shopping_copilot_test` database on the
   docker-compose instance, never the dev data. Skipped automatically when the database
-  is unreachable, so `npm test` stays runnable anywhere.
+  is unreachable, so `npm test` stays runnable anywhere. This is deliberately *not* a
+  duplicate of the unit suite: the unit tests verify my logic against an in-memory fake
+  of the storage interface, and these four verify the assumptions that fake encodes —
+  real ordering, real persistence, real SQL semantics. If the fake and the database
+  ever disagree, this thin layer is what catches it.
 - **UI integration (13 Playwright tests, `npm run test:e2e`)** — the rendering contract,
   with the backend mocked: suggestion chips on the empty state, product cards rendered
   from a scripted SSE stream, history rehydrated from the messages endpoint on a
@@ -204,6 +208,17 @@ problems:
   Each case runs 3× and passes at 2/3, so one flaky generation doesn't fail the suite
   but a real prompt regression does. It needs an API key and costs tokens, so it's a
   separate command, not part of `npm test`.
+
+When each layer runs (the repo has no CI config since it never leaves this machine,
+but this is the intended wiring):
+
+| Layer | Cost | When |
+|---|---|---|
+| lint + typecheck + unit (server & web) | seconds, free | every commit locally; CI on every push |
+| Storage integration | seconds, needs Postgres | with `npm test` when Postgres is up; in CI, **required** via a Postgres service container (no silent skip) |
+| UI integration (Playwright, mocked) | ~25s, free | CI on every push/PR |
+| Full-stack smoke | ~20s, spends tokens, needs the stack | manually before submission/deploy |
+| Evals | ~$1, minutes | on any prompt/tool change; nightly if this were production |
 
 On tooling: **Vitest** runs every deterministic layer in both packages plus the eval
 harness — one runner and one assertion API across the whole repo, with native ESM/TS

@@ -52,7 +52,6 @@ function ConversationItem({ conversation, isActive, onSelect, onDelete }: Conver
         : 'cursor-pointer border-transparent hover:bg-surface-subtle',
   ].join(' ');
 
-  // Confirm state: row content morphs in place (no overlap).
   if (confirming) {
     return (
       <div ref={rowRef} className={rowClasses} data-testid="conversation-item">
@@ -85,7 +84,6 @@ function ConversationItem({ conversation, isActive, onSelect, onDelete }: Conver
     );
   }
 
-  // Normal state.
   return (
     <div
       ref={rowRef}
@@ -115,7 +113,6 @@ function ConversationItem({ conversation, isActive, onSelect, onDelete }: Conver
         </span>
       </div>
 
-      {/* Trash icon — appears on row hover, doesn't overlap the title */}
       <button
         onClick={(e) => {
           e.stopPropagation();
@@ -143,7 +140,6 @@ export function Sidebar({
 }: SidebarProps) {
   return (
     <aside className="flex h-full w-[260px] shrink-0 flex-col overflow-hidden border-r border-border bg-surface">
-      {/* Header */}
       <div className="flex flex-col gap-2 border-b border-border px-3 pb-3 pt-4">
         <div className="flex items-center justify-between">
           <span className="font-display text-[1.05rem] font-bold tracking-tight text-text">
@@ -167,7 +163,6 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Conversations list */}
       <nav
         className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2"
         aria-label="Conversations"

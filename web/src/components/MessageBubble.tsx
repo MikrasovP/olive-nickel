@@ -15,25 +15,13 @@ import type { ShowProductsOutput, ToolOutput } from '../types';
 
 interface Props {
   message: UIMessage;
-  /**
-   * Follow-up chips only render on the conversation's last message once
-   * streaming has settled. When false, any `tool-suggestFollowUps` part is
-   * silently skipped (the part persists in history, just isn't shown).
-   */
+  /** Chips render only on the last settled message; parts persist in history regardless. */
   showFollowUps?: boolean;
-  /**
-   * True once this message has finished streaming (i.e. it is NOT the last
-   * message still being generated). Gates the retrieval-carousel fallback so
-   * retrieval parts never flash mid-stream and then get swapped for the
-   * curated `showProducts` carousel.
-   */
+  /** True once streaming finished — gates the retrieval-carousel fallback. */
   messageComplete?: boolean;
   /** Sends a chip's text as a new user message through the normal send path. */
   onFollowUp?: (text: string) => void;
-  /**
-   * When true, renders a small pulsing dot at the end of this message's
-   * content to indicate the stream is still in progress.
-   */
+  /** Pulsing dot at the end of the content while the stream is in progress. */
   showStreamingDot?: boolean;
 }
 
@@ -68,7 +56,6 @@ function CuratedSection({ output }: { output: ShowProductsOutput }) {
   );
 }
 
-// Typography lives in `.prose-chat` (index.css); links open safely in a new tab.
 const markdownComponents: Components = {
   a: ({ href, children, ...props }) => (
     <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
@@ -106,17 +93,11 @@ export function MessageBubble({
     );
   }
 
-  // Assistant message — text and product sections render in part order.
   const hasParts = message.parts && message.parts.length > 0;
-
-  // Follow-up suggestions render once, after all text/product parts, and only
-  // when this is the last settled message. The `tool-suggestFollowUps` part is
-  // otherwise excluded from the in-order render below.
   const followUps = showFollowUps ? extractFollowUps(message.parts) : [];
 
-  // A usable `tool-showProducts` part makes the curated set authoritative;
-  // retrieval parts then only render as a post-finish fallback (below), so they
-  // never flash mid-stream and get swapped for the curated carousel.
+  // A usable showProducts part is authoritative; retrieval parts then render
+  // only as a post-finish fallback so nothing flashes mid-stream.
   const curated = hasCuratedShowProducts(message.parts);
   const allowRetrievalCarousels = messageComplete && !curated;
 
@@ -127,8 +108,7 @@ export function MessageBubble({
         {hasParts
           ? message.parts.map((part, i) => {
               if (part.type === 'text') {
-                // Suppress an adjacent duplicate text part (the model occasionally
-                // emits the same sentence twice in a row).
+                // The model occasionally emits the same sentence twice in a row.
                 const prevPart = i > 0 ? message.parts[i - 1] : undefined;
                 if (
                   prevPart &&
@@ -140,8 +120,6 @@ export function MessageBubble({
                 return part.text ? <AssistantMarkdown key={i} text={part.text} /> : null;
               }
 
-              // Curated carousel from the showProducts tool. Renders as soon as
-              // the part is output-available (during or after streaming).
               if (isShowProductsPart(part)) {
                 if (part.state !== 'output-available') return null;
                 const out = part.output as ShowProductsOutput | undefined;
@@ -152,10 +130,6 @@ export function MessageBubble({
               }
 
               if (isRetrievalToolPart(part)) {
-                // Retrieval parts only render as a fallback: after the message
-                // finishes AND when no curated showProducts part exists. This
-                // preserves parts-in-order placement while avoiding a mid-stream
-                // flash that would later be swapped for the curated carousel.
                 if (!allowRetrievalCarousels) return null;
                 return (
                   <ProductSection
@@ -171,8 +145,6 @@ export function MessageBubble({
                 );
               }
 
-              // tool-suggestFollowUps and any unknown part type render nothing
-              // here; follow-up chips are appended once, below.
               return null;
             })
           : null}
@@ -181,7 +153,6 @@ export function MessageBubble({
           <FollowUpChips suggestions={followUps} onSelect={onFollowUp} />
         )}
 
-        {/* Streaming-in-progress dot at end of last message content. */}
         {showStreamingDot && (
           <div className="mt-1.5 flex h-3 items-center">
             <span

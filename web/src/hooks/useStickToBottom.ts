@@ -5,29 +5,16 @@ const BOTTOM_THRESHOLD_PX = 80;
 interface UseStickToBottomResult<T extends HTMLElement> {
   /** Attach to the scrollable messages container. */
   scrollRef: React.RefObject<T | null>;
-  /**
-   * True when new content arrived while the user was scrolled up — drives the
-   * "New response" pill. Cleared once the user reaches the bottom by any means.
-   */
+  /** New content arrived while scrolled up — drives the "New response" pill. */
   hasNewContent: boolean;
-  /** Programmatically scroll to the bottom (smooth). */
   scrollToBottom: () => void;
-  /**
-   * Call on every content change (new tokens). If the user was already at the
-   * bottom, instantly pins there (no jitter). Otherwise flags new content so
-   * the caller can show the pill — never yanks a scrolled-up user.
-   */
+  /** Call on every content change: pins instantly when at bottom, else flags new content. */
   onContentChange: () => void;
 }
 
 /**
- * Stick-to-bottom scroll manager for a streaming message list.
- *
- * - Tracks "user is at bottom" via rAF-throttled scroll events (not heuristics
- *   on message count).
- * - While pinned, uses instant scrolling on each token to avoid jitter.
- * - When content arrives while scrolled up, does NOT scroll and raises
- *   `hasNewContent` so the caller can show a "New response" pill.
+ * Stick-to-bottom for a streaming list: pins while the user is at the bottom,
+ * never yanks a scrolled-up user — raises `hasNewContent` instead.
  */
 export function useStickToBottom<T extends HTMLElement>(): UseStickToBottomResult<T> {
   const scrollRef = useRef<T>(null);
@@ -49,7 +36,6 @@ export function useStickToBottom<T extends HTMLElement>(): UseStickToBottomResul
     if (next) setHasNewContent(false);
   }, [isAtBottom]);
 
-  // rAF-throttled scroll listener.
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -75,7 +61,6 @@ export function useStickToBottom<T extends HTMLElement>(): UseStickToBottomResul
     setHasNewContent(false);
   }, []);
 
-  // Instant pin during streaming when already at bottom; otherwise flag new content.
   const onContentChange = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;

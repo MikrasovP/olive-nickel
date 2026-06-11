@@ -6,11 +6,12 @@ interface CarouselSkeletonProps {
   count?: number;
 }
 
-/** Loading state — a row of card-shaped shimmer blocks inside a scroll track. */
+// Shimmer blocks use border/border-strong tokens: anything lighter is
+// indistinguishable from the white card once the pulse drops to 45% opacity.
 function CarouselSkeleton({ count = 4 }: CarouselSkeletonProps) {
   return (
-    <div className="mt-3">
-      <div className="mb-2.5 h-4 w-40 animate-pulse-subtle rounded bg-border" />
+    <div className="mt-3" data-testid="carousel-skeleton">
+      <div className="mb-2.5 h-4 w-40 animate-pulse-subtle rounded bg-border-strong" />
       <div className="no-scrollbar -mx-1 flex gap-3 overflow-x-hidden px-1 py-1">
         {Array.from({ length: count }, (_, i) => (
           <div
@@ -18,12 +19,12 @@ function CarouselSkeleton({ count = 4 }: CarouselSkeletonProps) {
             className="animate-pulse-subtle shrink-0 overflow-hidden rounded-card border border-border bg-surface"
             style={{ width: `${CARD_WIDTH_REM}rem` }}
           >
-            <div className="aspect-square bg-surface-subtle" />
+            <div className="aspect-square bg-border" />
             <div className="flex flex-col gap-2 p-3">
-              <div className="h-3 w-2/5 rounded bg-border" />
-              <div className="h-3.5 w-[85%] rounded bg-border" />
-              <div className="h-3 w-[70%] rounded bg-border" />
-              <div className="h-3 w-[55%] rounded bg-border" />
+              <div className="h-3 w-2/5 rounded bg-border-strong" />
+              <div className="h-3.5 w-[85%] rounded bg-border-strong" />
+              <div className="h-3 w-[70%] rounded bg-border-strong" />
+              <div className="h-3 w-[55%] rounded bg-border-strong" />
             </div>
           </div>
         ))}
@@ -51,7 +52,6 @@ export function ProductSection({ state, output, errorText }: ProductSectionProps
     );
   }
 
-  // output-available
   if (!output || output.products.length === 0) {
     return null;
   }

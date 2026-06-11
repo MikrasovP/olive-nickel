@@ -11,13 +11,7 @@ interface ProductCarouselProps {
 // blocks match the real cards exactly.
 export const CARD_WIDTH_REM = 13;
 
-/**
- * Horizontal, snap-based product carousel — no library.
- * - Pure CSS scroll-snap (snap-x mandatory, cards snap-start).
- * - Scrollbar hidden but scrollable (.no-scrollbar); native swipe/trackpad works.
- * - On hover-capable devices, left/right arrows appear on container hover and
- *   disable at the track ends. Arrows are hidden entirely when nothing overflows.
- */
+/** CSS scroll-snap carousel; hover arrows appear only when content overflows. */
 export function ProductCarousel({ products }: ProductCarouselProps) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [canLeft, setCanLeft] = useState(false);

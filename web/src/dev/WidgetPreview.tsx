@@ -40,7 +40,6 @@ export function WidgetPreview() {
   return (
     <div className="min-h-screen bg-bg p-8 font-sans">
       <div className="mx-auto max-w-[900px]">
-        {/* Header */}
         <div className="mb-8">
           <div className="mb-3 inline-block rounded-full border border-[#ffd466] bg-[#fff3cd] px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wider text-[#856404]">
             DEV ONLY — Widget Preview
@@ -54,7 +53,6 @@ export function WidgetPreview() {
           </p>
         </div>
 
-        {/* Section: small carousel (3 items) */}
         <section className="mb-10">
           <Label>tool-searchProducts · 3 items</Label>
           <SimulatedMessage text="Here are some great options I found for you:">
@@ -62,7 +60,6 @@ export function WidgetPreview() {
           </SimulatedMessage>
         </section>
 
-        {/* Section: large carousel (12 items, scrollable) */}
         <section className="mb-10">
           <Label>tool-browseCategory · 12 items (hover to reveal arrows)</Label>
           <SimulatedMessage text="I found a wide range of laptops sorted by price:">
@@ -70,7 +67,6 @@ export function WidgetPreview() {
           </SimulatedMessage>
         </section>
 
-        {/* Section: follow-up suggestion chips */}
         <section className="mb-10">
           <Label>tool-suggestFollowUps · chips</Label>
           <SimulatedMessage text="The MacBook Pro is a strong pick for performance-heavy work.">
@@ -85,7 +81,6 @@ export function WidgetPreview() {
           </SimulatedMessage>
         </section>
 
-        {/* Section: skeleton */}
         <section className="mb-10">
           <Label>input-streaming (skeleton)</Label>
           <SimulatedMessage>
@@ -93,7 +88,6 @@ export function WidgetPreview() {
           </SimulatedMessage>
         </section>
 
-        {/* Section: error */}
         <section className="mb-10">
           <Label error>output-error</Label>
           <SimulatedMessage>
@@ -104,7 +98,6 @@ export function WidgetPreview() {
           </SimulatedMessage>
         </section>
 
-        {/* Back link */}
         <a
           href="/"
           className="inline-flex items-center gap-1.5 text-[0.875rem] font-medium text-accent hover:underline"

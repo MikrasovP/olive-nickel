@@ -112,8 +112,7 @@ function Composer({ input, onInputChange, onSend, onStop, isStreaming }: Compose
       el.style.height = 'auto';
       const next = Math.min(el.scrollHeight, 160);
       el.style.height = `${next}px`;
-      // Only show the scrollbar once content exceeds the max height; otherwise
-      // a permanent scrollbar appears even on a single line.
+      // Scrollbar only past max height — otherwise it shows even on one line.
       el.style.overflowY = el.scrollHeight > 160 ? 'auto' : 'hidden';
     }
   }, [input]);
@@ -190,25 +189,20 @@ export function ChatPane({
   onResponseComplete,
 }: ChatPaneProps) {
   const [input, setInput] = useState('');
-  // Latest-callback ref: keep onFinish current without re-creating useChat.
   const onResponseCompleteRef = useRef(onResponseComplete);
-  // eslint-disable-next-line react-hooks/refs -- write-only, never read in render
+  // eslint-disable-next-line react-hooks/refs -- latest-callback pattern: write-only, never read in render
   onResponseCompleteRef.current = onResponseComplete;
 
   const { scrollRef, hasNewContent, scrollToBottom, onContentChange } =
     useStickToBottom<HTMLDivElement>();
 
-  // The threadId used for requests lives in a ref so the transport can read the
-  // value current at send time. This lets the first message of a new
-  // conversation go out immediately after the id is generated, without
-  // recreating the chat instance (which would drop the in-flight stream).
+  // Read at send time, so a new thread's first message uses its freshly
+  // generated id without recreating useChat (which would drop the stream).
   const threadIdRef = useRef<string | null>(threadId);
   useEffect(() => {
     if (threadId) threadIdRef.current = threadId;
   }, [threadId]);
 
-  // threadIdRef is read inside prepareSendMessagesRequest (at send time, not
-  // during render), so a new thread's first message uses its freshly-generated id.
   /* eslint-disable react-hooks/refs -- ref access is deferred to the send-time callback */
   const transport = useMemo(
     () =>
@@ -225,16 +219,14 @@ export function ChatPane({
   const { messages, sendMessage, status, error, regenerate, stop, clearError } = useChat({
     transport,
     messages: initialMessages ?? [],
-    // Batches per-token SSE commits into ~50ms windows. Required: without it,
-    // each chunk triggers a layout-affecting scrollTop write and the per-token
-    // churn reproduces the streaming "Maximum update depth exceeded" crash.
+    // Required: unthrottled per-token commits reproduce the streaming "Maximum
+    // update depth exceeded" crash (each chunk writes scrollTop).
     experimental_throttle: 50,
     onFinish: () => {
       onResponseCompleteRef.current?.();
     },
   });
 
-  // Pin to bottom on content change only when the user is already there.
   useEffect(() => {
     onContentChange();
   }, [messages, onContentChange]);
@@ -249,9 +241,7 @@ export function ChatPane({
       if (!text) setInput('');
 
       if (!threadIdRef.current) {
-        // First message of a new conversation: generate the id client-side,
-        // surface it (URL + list refresh), then send in the same flow.
-        // POST /chat creates the thread server-side from this id. No remount.
+        // First message: generate the id client-side; POST /chat creates the thread.
         const newId = crypto.randomUUID();
         threadIdRef.current = newId;
         onFirstMessage?.(newId);
@@ -263,17 +253,11 @@ export function ChatPane({
   );
 
   const isEmpty = messages.length === 0;
-
-  // Show the pill only when NEW content arrived while the user was scrolled up.
   const showPill = !isEmpty && hasNewContent;
-
-  // Only allowlisted server-classified messages pass through; raw client/React
-  // error text collapses to generic copy and never reaches the UI.
   const errorMessage = toUserErrorMessage(error?.message);
 
   return (
     <div className="flex h-full flex-col bg-bg">
-      {/* Messages area + pill overlay */}
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollRef}
@@ -289,16 +273,9 @@ export function ChatPane({
                   <MessageBubble
                     key={msg.id}
                     message={msg}
-                    // Follow-up chips only on the last message once streaming has
-                    // settled (ready/error). Older messages keep their parts in
-                    // history but never render the chips.
                     showFollowUps={isLast && !isStreaming}
-                    // "Complete" unless it's the last message still streaming;
-                    // gates the retrieval-carousel fallback so it never flashes.
                     messageComplete={!(isLast && isStreaming)}
                     onFollowUp={(text) => void handleSend(text)}
-                    // Streaming dot only on the last assistant message while it
-                    // streams ('submitted' shows the SubmittedLoader instead).
                     showStreamingDot={
                       isLast &&
                       msg.role === 'assistant' &&
@@ -318,7 +295,6 @@ export function ChatPane({
         {showPill && <NewResponsePill onClick={scrollToBottom} />}
       </div>
 
-      {/* Error banner (server-provided text when available) */}
       {error && (
         <ErrorBanner
           message={errorMessage}
@@ -329,7 +305,6 @@ export function ChatPane({
         />
       )}
 
-      {/* Composer */}
       <Composer
         input={input}
         onInputChange={setInput}

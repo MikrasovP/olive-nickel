@@ -32,7 +32,6 @@ const DEDUPE_WINDOW_MS = 4000;
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const idRef = useRef(0);
-  // Tracks the last time a given message was shown, to debounce repeats.
   const lastShownRef = useRef<Map<string, number>>(new Map());
   const timersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
