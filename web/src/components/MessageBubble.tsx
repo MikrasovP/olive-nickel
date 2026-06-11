@@ -100,6 +100,9 @@ export function MessageBubble({
   // only as a post-finish fallback so nothing flashes mid-stream.
   const curated = hasCuratedShowProducts(message.parts);
   const allowRetrievalCarousels = messageComplete && !curated;
+  // While streaming, a retrieval part shows the skeleton until a showProducts
+  // part exists to take over — products are coming either way.
+  const anyShowProductsPart = message.parts.some(isShowProductsPart);
 
   return (
     <div className="animate-fade-in flex items-start gap-2.5 pb-2">
@@ -121,6 +124,9 @@ export function MessageBubble({
               }
 
               if (isShowProductsPart(part)) {
+                if (part.state === 'input-streaming' || part.state === 'input-available') {
+                  return <ProductSection key={i} state="input-streaming" />;
+                }
                 if (part.state !== 'output-available') return null;
                 const out = part.output as ShowProductsOutput | undefined;
                 if (!out || !Array.isArray(out.products) || out.products.length === 0) {
@@ -130,6 +136,11 @@ export function MessageBubble({
               }
 
               if (isRetrievalToolPart(part)) {
+                if (!messageComplete) {
+                  return anyShowProductsPart ? null : (
+                    <ProductSection key={i} state="input-streaming" />
+                  );
+                }
                 if (!allowRetrievalCarousels) return null;
                 return (
                   <ProductSection

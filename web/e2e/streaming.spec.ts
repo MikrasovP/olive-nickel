@@ -43,6 +43,30 @@ test.describe('Streaming (mocked backend)', () => {
     await expect(page.getByTestId('streaming-dot')).toHaveCount(0);
   });
 
+  test('carousel skeleton shows while products are pending, then swaps for the carousel', async ({ page }) => {
+    await stubConversations(page, []);
+    // Frame-by-frame delivery (250ms apart) opens a real window between the
+    // retrieval call starting and the curated showProducts output arriving.
+    const teardown = await streamChatOverHttp(page, buildSSEBody(), 250);
+    try {
+      await page.goto('/');
+      await page.waitForLoadState('networkidle');
+
+      await page.getByPlaceholder('Ask about any product…').fill('show me laptops');
+      await page.getByTitle('Send').click();
+
+      // Pending phase: skeleton visible before any carousel exists.
+      await expect(page.getByTestId('carousel-skeleton')).toBeVisible({ timeout: 5000 });
+      await expect(page.getByTestId('product-section')).toHaveCount(0);
+
+      // Settled: curated carousel replaces the skeleton.
+      await expect(page.getByTestId('product-section')).toBeVisible({ timeout: 15000 });
+      await expect(page.getByTestId('carousel-skeleton')).toHaveCount(0);
+    } finally {
+      await teardown();
+    }
+  });
+
   test('scrolled-up user sees New response pill, not an auto-scroll', async ({ page }) => {
     await stubConversations(page, MOCK_CONVERSATIONS);
     await stubMessages(page, buildLongStoredMessages());
