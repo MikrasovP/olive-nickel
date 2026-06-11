@@ -86,7 +86,7 @@ export const shoppingAgent = new Agent({
   id: SHOPPING_AGENT_ID,
   name: 'Shopping Assistant',
   instructions: SYSTEM_PROMPT,
-  model: `openai/${process.env.MODEL ?? 'gpt-5-mini'}`,
+  model: `openai/${process.env.MODEL ?? 'gpt-5.4-mini'}`,
   tools: {
     searchProducts: searchProductsTool,
     browseCategory: browseCategoryTool,
