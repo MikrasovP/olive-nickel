@@ -1,16 +1,7 @@
-/**
- * Shared fixtures for the mocked UI-integration suites.
- *
- * SSE chunk shapes derive from ai@6.0.199 UIMessageChunk:
- *   start | start-step | tool-input-available | tool-output-available |
- *   finish-step | text-start | text-delta | text-end | finish
- * Each chunk serializes as `data: <JSON>\n\n`; the stream ends with `data: [DONE]\n\n`.
- *
- * Carousels render from the `showProducts` echo tool (output === input ===
- * { title, products }). Retrieval parts ('tool-searchProducts'/'tool-browseCategory')
- * only render as a post-finish fallback when a finished message has retrieval
- * products but NO showProducts part.
- */
+// Chunks are typed `satisfies UIMessageChunk` (from the installed `ai` package) so
+// wire-format drift between fixtures and the SDK's SSE protocol fails typecheck.
+
+import type { UIMessageChunk } from 'ai';
 
 export const CONV_ID = 'test-conv-123';
 
@@ -139,7 +130,7 @@ export function buildLongStoredMessages() {
   return msgs;
 }
 
-function encodeStream(chunks: unknown[]): string {
+function encodeStream(chunks: UIMessageChunk[]): string {
   return chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join('') + 'data: [DONE]\n\n';
 }
 
@@ -175,7 +166,7 @@ export function buildSSEBody(): string {
     { type: 'text-end', id: TEXT_ID },
     { type: 'finish-step' },
     { type: 'finish', finishReason: 'stop' },
-  ]);
+  ] satisfies UIMessageChunk[]);
 }
 
 /**
@@ -204,7 +195,7 @@ export function buildRetrievalOnlySSEBody(): string {
     { type: 'text-end', id: TEXT_ID },
     { type: 'finish-step' },
     { type: 'finish', finishReason: 'stop' },
-  ]);
+  ] satisfies UIMessageChunk[]);
 }
 
 /** A short text-only SSE response (used by the scroll-pill test). */
@@ -217,7 +208,7 @@ export function buildTextOnlySSEBody(): string {
     { type: 'text-end', id: TEXT_ID },
     { type: 'finish-step' },
     { type: 'finish', finishReason: 'stop' },
-  ]);
+  ] satisfies UIMessageChunk[]);
 }
 
 /**
@@ -245,7 +236,7 @@ export function buildFollowUpsSSEBody(suggestions: string[], nonce: string): str
     { type: 'tool-output-available', toolCallId: `tc-followups-${nonce}`, output: { suggestions } },
     { type: 'finish-step' },
     { type: 'finish', finishReason: 'stop' },
-  ]);
+  ] satisfies UIMessageChunk[]);
 }
 
 /**
@@ -264,7 +255,7 @@ export function buildHeavySSEBody(): string {
     ).join('\n') +
     '\n\nLet me know which direction appeals and I can narrow it down further.';
 
-  const chunks: unknown[] = [
+  const chunks: UIMessageChunk[] = [
     { type: 'start', messageId: 'msg-heavy-1' },
     { type: 'start-step' },
     {
@@ -325,5 +316,5 @@ export function buildErrorChunkSSEBody(): string {
     { type: 'text-delta', id: TEXT_ID, delta: 'Working on it' },
     { type: 'text-end', id: TEXT_ID },
     { type: 'error', errorText: RAW_INTERNAL_ERROR },
-  ]);
+  ] satisfies UIMessageChunk[]);
 }

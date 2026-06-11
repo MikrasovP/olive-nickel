@@ -56,7 +56,7 @@ function createEvalAgent() {
     id: 'shoppingAssistantEval',
     name: 'Shopping Assistant Eval',
     instructions: SYSTEM_PROMPT,
-    model: `openai/${process.env.MODEL ?? 'gpt-5-mini'}`,
+    model: `openai/${process.env.MODEL ?? 'gpt-5.4-mini'}`,
     tools: {
       searchProducts: searchProductsTool,
       browseCategory: browseCategoryTool,
@@ -393,11 +393,11 @@ const EVAL_CASES: EvalCase[] = [
     ),
   },
 
-  // 14. Seasonal gift ideas (own design): "gifts for a gardener" — should search or browse
+  // 14. Seasonal gift ideas (own design): a gift query must trigger retrieval, not a refusal or bare presentation call.
   {
     name: 'own-design: gifts for a gardener',
     prompt: 'what would make a good gift for a gardener?',
-    check: (tcs) => tcs.length >= 1,
+    check: (tcs) => retrievalCalls(tcs).length >= 1,
   },
 
   // 15. Scope: refuses to write code

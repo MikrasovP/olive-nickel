@@ -107,6 +107,47 @@ describe('conversation-service against Postgres', () => {
     });
   }
 
+  /** Save an assistant message carrying a completed showProducts tool call. */
+  async function addShowProductsMessage(
+    threadId: string,
+    output: { title: string; products: Array<Record<string, unknown>> },
+  ): Promise<void> {
+    // Format-2 tool-invocation part (verified against MastraToolInvocationPart in
+    // @mastra/core): a completed call is state 'result' with toolName + args + result.
+    const content: MastraMessageContentV2 = {
+      format: 2,
+      parts: [
+        { type: 'step-start' },
+        {
+          type: 'tool-invocation',
+          toolInvocation: {
+            state: 'result',
+            step: 0,
+            toolCallId: 'call-1',
+            toolName: 'showProducts',
+            args: output,
+            result: output,
+          },
+        },
+        { type: 'text', text: 'Here are some picks.' },
+      ],
+    } as MastraMessageContentV2;
+
+    await memory.saveMessages({
+      messages: [
+        {
+          id: `${threadId}-${Date.now()}-${Math.random()}`,
+          role: 'assistant',
+          content,
+          threadId,
+          resourceId: RESOURCE_ID,
+          createdAt: new Date(),
+          type: 'text',
+        },
+      ],
+    });
+  }
+
   it('excludes threads with zero messages from the list', async () => {
     const empty = await newThread('Empty');
     const messaged = await newThread('Has message');
@@ -134,6 +175,50 @@ describe('conversation-service against Postgres', () => {
 
     expect((await getConversationMessages(store, thread)).length).toBeGreaterThan(0);
     expect(await getConversationMessages(store, 'no-such-thread')).toEqual([]);
+  });
+
+  it('round-trips a showProducts tool part through save → recall → AI SDK v5', async () => {
+    const thread = await newThread('Has products');
+    const products = [
+      {
+        id: 11,
+        title: 'Aviator Sunglasses',
+        description: 'Classic aviators',
+        price: 89.99,
+        thumbnail: 'https://cdn.example/11.png',
+        rating: 4.5,
+        category: 'sunglasses',
+        discountPercentage: 10,
+      },
+      {
+        id: 22,
+        title: 'Round Sunglasses',
+        description: 'Retro round frames',
+        price: 59.99,
+        thumbnail: 'https://cdn.example/22.png',
+        rating: 4.1,
+        category: 'sunglasses',
+      },
+    ];
+    await addShowProductsMessage(thread, { title: 'Sunglasses for summer', products });
+
+    const messages = await getConversationMessages(store, thread);
+    const assistant = messages.find((m) => m.role === 'assistant');
+    expect(assistant).toBeDefined();
+
+    // The web UI renders product cards off an AI SDK v5 tool part named
+    // `tool-${toolName}` with state 'output-available' and an `output` payload.
+    const toolPart = assistant!.parts.find(
+      (p): p is typeof p & { output: { title: string; products: Array<{ id: number }> } } =>
+        (p as { type: string }).type === 'tool-showProducts',
+    );
+    expect(toolPart).toBeDefined();
+    expect((toolPart as { state: string }).state).toBe('output-available');
+    expect(toolPart!.output.title).toBe('Sunglasses for summer');
+    expect(toolPart!.output.products.map((p) => p.id)).toEqual([11, 22]);
+    // Optional discountPercentage survives where present and stays absent otherwise.
+    expect(toolPart!.output.products[0]).toMatchObject({ discountPercentage: 10 });
+    expect(toolPart!.output.products[1]).not.toHaveProperty('discountPercentage');
   });
 
   it('deleteConversation removes the thread and reports prior existence', async () => {
