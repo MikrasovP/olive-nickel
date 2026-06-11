@@ -571,6 +571,50 @@ const EVAL_CASES: EvalCase[] = [
       return retr.length >= 2 && shows.length >= 2;
     },
   },
+
+  // ─── New cases: evidence-before-absence for plausibly-physical product nouns ──
+
+  // 26. "Do you have meat?" — "meat" matches no slug but IS in catalog (groceries
+  // holds Chicken Meat). The bug was a zero-tool refusal from the slug list alone.
+  // Assert: at least one RETRIEVAL call happened (searchProducts OR browseCategory),
+  // i.e. NOT a zero-tool refusal; AND showProducts was called (the search finds
+  // Chicken Meat, so the agent should present rather than refuse).
+  {
+    name: 'evidence-before-absence: do you have meat?',
+    prompt: 'Do you have meat?',
+    check: (tcs) => {
+      const retrieved = retrievalCalls(tcs).some(
+        tc => tc.toolName === 'searchProducts' || tc.toolName === 'browseCategory',
+      );
+      const presented = tcs.some(tc => tc.toolName === 'showProducts');
+      return retrieved && presented;
+    },
+  },
+
+  // 27. Contested absence over two turns. "yogurt" is verified to return ZERO from
+  // DummyJSON (probed: total:0). Turn 1: must make a retrieval call (evidence before
+  // an absence claim). Turn 2 disputes the absence ("are you sure? check again") and
+  // must ALSO make at least one retrieval call (re-verify, not re-assert the prior
+  // unverified refusal). We assert each turn independently by running the case twice
+  // with the appropriate conversation prefix.
+  {
+    name: 'contested-absence turn 1: yogurt → retrieval before absence claim',
+    prompt: 'Do you have yogurt?',
+    check: (tcs) => retrievalCalls(tcs).some(
+      tc => tc.toolName === 'searchProducts' || tc.toolName === 'browseCategory',
+    ),
+  },
+  {
+    name: 'contested-absence turn 2: are you sure? → re-verify, not re-assert',
+    prompt: [
+      { role: 'user', content: 'Do you have yogurt?' },
+      { role: 'assistant', content: "I couldn't find any yogurt in our catalog. Want me to show what's in groceries instead?" },
+      { role: 'user', content: 'are you sure? check again' },
+    ],
+    check: (tcs) => retrievalCalls(tcs).some(
+      tc => tc.toolName === 'searchProducts' || tc.toolName === 'browseCategory',
+    ),
+  },
 ];
 
 // ─── Test runner ──────────────────────────────────────────────────────────────
