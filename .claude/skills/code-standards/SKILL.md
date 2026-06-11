@@ -12,6 +12,11 @@ description: Code standards for this repo (shopping copilot — Mastra server + 
   (route vs service vs plumbing; one spec file per user-facing concern).
 - `npm run lint` and `npm run typecheck` must be clean in `server/` and `web/`
   before any commit.
+- **Enforced, not advisory**: a `PreToolUse` hook (`.claude/hooks/guard-commit.sh`)
+  blocks every `git commit` unless unit tests, typecheck, and lint pass in both
+  packages. Run them yourself first — the hook is the backstop, not the workflow.
+  Slower layers (storage integration, e2e, evals) are not in the gate; run them
+  per the layer matrix in the README.
 
 ## Comments
 

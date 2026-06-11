@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json",
+    "typecheck": "tsc -b && tsc --noEmit -p tsconfig.e2e.json",
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "vitest run",
