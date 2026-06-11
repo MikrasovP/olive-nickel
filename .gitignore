@@ -11,9 +11,6 @@ dist/
 build/
 .mastra/
 
-# docker volumes
-postgres-data/
-
 # test artifacts
 coverage/
 playwright-report/

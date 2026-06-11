@@ -203,12 +203,7 @@ export function SubmittedLoader() {
       className="animate-fade-in flex items-start gap-2.5 pb-2"
       data-testid="submitted-loader"
     >
-      <div
-        aria-hidden="true"
-        className="mt-[-1px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
-      >
-        <span className="text-[11px] font-bold tracking-tight text-white">S</span>
-      </div>
+      <AssistantAvatar />
       <div className="flex h-[26px] items-center gap-1 pl-0.5">
         <span className="inline-block h-2 w-2 rounded-full bg-accent animate-dot-bounce [animation-delay:0ms]" />
         <span className="inline-block h-2 w-2 rounded-full bg-accent animate-dot-bounce [animation-delay:160ms]" />

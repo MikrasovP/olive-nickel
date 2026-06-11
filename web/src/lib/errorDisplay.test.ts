@@ -8,6 +8,9 @@ const ALLOWLISTED = [
   "The server's AI credentials are invalid. Check OPENAI_API_KEY in server/.env.",
   "Couldn't reach the AI service. Check your connection and try again.",
   'Something went wrong while generating a response. Please try again.',
+  'Your request is too large. Please shorten your message and try again.',
+  'Invalid JSON in request body.',
+  'Your message is too long — please keep it under 2,000 characters.',
 ];
 
 afterEach(() => {
@@ -24,12 +27,13 @@ describe('toUserErrorMessage', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('passes safe stall/timeout copy through (pattern match)', () => {
+  it('passes the dynamic "Invalid {field}: {msg}" validation family through by prefix', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const stall = 'The assistant stalled after 30s. Please try again.';
-    const timeout = 'The response timed out. Please try again.';
-    expect(toUserErrorMessage(stall)).toBe(stall);
-    expect(toUserErrorMessage(timeout)).toBe(timeout);
+    const fieldError =
+      'Invalid threadId: threadId must be a valid UUID (e.g. generated via crypto.randomUUID()).';
+    const messagesError = 'Invalid messages: messages must be a non-empty array.';
+    expect(toUserErrorMessage(fieldError)).toBe(fieldError);
+    expect(toUserErrorMessage(messagesError)).toBe(messagesError);
     expect(spy).not.toHaveBeenCalled();
   });
 

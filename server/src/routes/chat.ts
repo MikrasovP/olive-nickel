@@ -4,11 +4,11 @@ import type { Context } from 'hono';
 import { z } from 'zod';
 import { shoppingMemory } from '../agent/shopping-agent.js';
 import { classifyErrorMessage } from '../lib/error-messages.js';
+import { RESOURCE_ID, SHOPPING_AGENT_ID } from '../lib/ids.js';
 import { toSSEResponse, sseErrorResponse } from '../lib/sse.js';
 import { ensureThreadWithTitle, lastUserMessageLength } from '../services/chat-service.js';
 import type { ThreadStore } from '../services/conversation-service.js';
 
-const RESOURCE_ID = 'local-user';
 const MAX_USER_MESSAGE_CHARS = 2000;
 const MAX_CONTENT_LENGTH = 100_000;
 
@@ -21,14 +21,14 @@ const ChatMessageSchema = z.object({
   id: z.string().optional(),
 });
 
-const ChatRequestSchema = z
-  .object({
-    threadId: z
-      .string()
-      .regex(UUID_REGEX, 'threadId must be a valid UUID (e.g. generated via crypto.randomUUID()).'),
-    messages: z.array(ChatMessageSchema).min(1, 'messages must be a non-empty array.'),
-  })
-  .passthrough();
+// zod strips unknown keys by default: benign transport extras (id, trigger) are
+// silently dropped, but no untrusted client field reaches handleChatStream.
+const ChatRequestSchema = z.object({
+  threadId: z
+    .string()
+    .regex(UUID_REGEX, 'threadId must be a valid UUID (e.g. generated via crypto.randomUUID()).'),
+  messages: z.array(ChatMessageSchema).min(1, 'messages must be a non-empty array.'),
+});
 
 export const chatRouteHandler = registerApiRoute('/chat', {
   method: 'POST',
@@ -59,7 +59,7 @@ export const chatRouteHandler = registerApiRoute('/chat', {
       return sseErrorResponse(`Invalid ${field}: ${msg}`);
     }
 
-    const { messages, threadId, ...rest } = parsed.data;
+    const { messages, threadId } = parsed.data;
 
     if (lastUserMessageLength(messages) > MAX_USER_MESSAGE_CHARS) {
       return sseErrorResponse(
@@ -67,20 +67,20 @@ export const chatRouteHandler = registerApiRoute('/chat', {
       );
     }
 
-    await ensureThreadWithTitle({
-      store: shoppingMemory as unknown as ThreadStore,
-      threadId,
-      messages,
-    });
-
     try {
+      // Inside the try so a DB failure here gets SSE error framing, not a raw 500.
+      await ensureThreadWithTitle({
+        store: shoppingMemory as unknown as ThreadStore,
+        threadId,
+        messages,
+      });
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const streamFn = handleChatStream as (opts: any) => Promise<ReadableStream>;
       const stream = await streamFn({
         mastra,
-        agentId: 'shoppingAssistant',
+        agentId: SHOPPING_AGENT_ID,
         params: {
-          ...rest,
           messages,
           memory: { thread: threadId, resource: RESOURCE_ID },
           // Worst path is a multi-intent turn: 2 retrievals + 2 showProducts +

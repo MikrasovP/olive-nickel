@@ -13,6 +13,9 @@
     "test:e2e:full": "npm run test:e2e:full --prefix web",
     "eval": "npm run eval --prefix server"
   },
+  "engines": {
+    "node": ">=22"
+  },
   "devDependencies": {
     "concurrently": "^9.1.2"
   }

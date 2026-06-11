@@ -1,7 +1,6 @@
 import { toAISdkV5Messages } from '@mastra/ai-sdk/ui';
 import type { StorageThreadType } from '@mastra/core/memory';
-
-const RESOURCE_ID = 'local-user';
+import { RESOURCE_ID } from '../lib/ids.js';
 
 /**
  * Narrow structural view of @mastra/memory's Memory — only the methods the

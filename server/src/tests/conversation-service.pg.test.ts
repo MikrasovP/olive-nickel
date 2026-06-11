@@ -16,8 +16,8 @@ import {
   deleteConversation,
   type ThreadStore,
 } from '../services/conversation-service.js';
+import { RESOURCE_ID } from '../lib/ids.js';
 
-const RESOURCE_ID = 'local-user';
 const TEST_DB = 'shopping_copilot_test';
 const DEV_URL = process.env.DATABASE_URL ?? '';
 

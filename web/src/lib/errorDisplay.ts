@@ -13,13 +13,11 @@
  * verbatim; anything else collapses to generic copy (and is logged for
  * debugging). This keeps internal/React error text out of the UI.
  *
- * ─────────────────────────────────────────────────────────────────────────────
- * DUPLICATED FROM THE SERVER — keep in sync with
- * server/src/lib/error-messages.ts (`classifyErrorMessage`). These are the exact
- * user-facing strings that function can return. If the server copy changes,
- * update this allowlist too. (The web package can't import across the
- * server/web boundary, so the strings are mirrored here intentionally.)
- * ─────────────────────────────────────────────────────────────────────────────
+ * DUPLICATED FROM THE SERVER — keep in sync with the exact user-facing copy on
+ * the server side: server/src/lib/error-messages.ts (`classifyErrorMessage`)
+ * AND the pre-stream validation strings in server/src/routes/chat.ts. The web
+ * package can't import across the server/web boundary, so these are mirrored
+ * here intentionally; if the server copy changes, update this allowlist too.
  */
 const SERVER_USER_FACING_MESSAGES: readonly string[] = [
   // 429 / rate-limit / quota
@@ -30,26 +28,19 @@ const SERVER_USER_FACING_MESSAGES: readonly string[] = [
   "Couldn't reach the AI service. Check your connection and try again.",
   // generic server fallback (the default branch of classifyErrorMessage)
   'Something went wrong while generating a response. Please try again.',
-];
-
-/**
- * Additional user-safe messages that may reach the banner but aren't produced
- * by classifyErrorMessage — e.g. a stall/timeout guard around the stream.
- * Matched case-insensitively as a pattern so minor wording (e.g. a duration)
- * doesn't break the pass-through.
- */
-const SAFE_PATTERNS: readonly RegExp[] = [
-  // Stall / no-response timeout copy.
-  /the (assistant|response) (stalled|timed out|took too long)/i,
-  /response timed out/i,
+  // chat-route pre-stream validation copy (server/src/routes/chat.ts)
+  'Your request is too large. Please shorten your message and try again.',
+  'Invalid JSON in request body.',
+  'Your message is too long — please keep it under 2,000 characters.',
 ];
 
 export const GENERIC_ERROR_MESSAGE = 'Something went wrong on our side. Please try again.';
 
 /**
  * Returns a user-safe message for the error banner.
- * - Allowlisted server-classified messages (and safe stall/timeout copy) pass
- *   through unchanged.
+ * - Allowlisted server-classified messages pass through unchanged.
+ * - The dynamic `Invalid {field}: {msg}` validation family (chat.ts) is matched
+ *   by its "Invalid " prefix — the field/message vary but the copy is server-crafted.
  * - Everything else (client/React internals, unknown text, empty) becomes the
  *   generic copy, and the raw text is logged to the console for debugging.
  */
@@ -58,7 +49,7 @@ export function toUserErrorMessage(raw: string | undefined): string {
   if (!trimmed) return GENERIC_ERROR_MESSAGE;
 
   if (SERVER_USER_FACING_MESSAGES.includes(trimmed)) return trimmed;
-  if (SAFE_PATTERNS.some((re) => re.test(trimmed))) return trimmed;
+  if (trimmed.startsWith('Invalid ')) return trimmed;
 
   // Not allowlisted — treat as internal. Don't surface it; log for debugging.
   console.error('[chat] suppressed non-user-facing error:', trimmed);

@@ -1,6 +1,7 @@
 import { Mastra } from '@mastra/core';
 import { PostgresStore } from '@mastra/pg';
 import { shoppingAgent, shoppingMemory } from '../agent/shopping-agent.js';
+import { SHOPPING_AGENT_ID } from '../lib/ids.js';
 import {
   listConversationsRoute,
   getConversationMessagesRoute,
@@ -22,7 +23,7 @@ const storage = new PostgresStore({
 
 export const mastra = new Mastra({
   agents: {
-    shoppingAssistant: shoppingAgent,
+    [SHOPPING_AGENT_ID]: shoppingAgent,
   },
   memory: {
     shoppingMemory,

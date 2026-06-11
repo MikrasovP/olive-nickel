@@ -6,8 +6,7 @@ import {
   deleteConversation,
 } from '../services/conversation-service.js';
 import { createFakeThreadStore, type FakeThreadStore } from './fixtures/thread-store.js';
-
-const RESOURCE_ID = 'local-user';
+import { RESOURCE_ID } from '../lib/ids.js';
 
 let store: FakeThreadStore;
 

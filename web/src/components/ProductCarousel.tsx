@@ -7,7 +7,9 @@ interface ProductCarouselProps {
   products: ProductSummary[];
 }
 
-const CARD_WIDTH_REM = 13;
+// Card width shared with the loading skeleton (ProductSection) so the shimmer
+// blocks match the real cards exactly.
+export const CARD_WIDTH_REM = 13;
 
 /**
  * Horizontal, snap-based product carousel — no library.

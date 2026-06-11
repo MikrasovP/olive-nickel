@@ -14,8 +14,6 @@ const SUGGESTIONS = [
   'Something nice for my kitchen',
 ];
 
-// ── Empty state ──────────────────────────────────────────────────────────────
-
 interface EmptyStateProps {
   onSuggestion: (text: string) => void;
 }
@@ -49,8 +47,6 @@ function EmptyState({ onSuggestion }: EmptyStateProps) {
   );
 }
 
-// ── Error banner ─────────────────────────────────────────────────────────────
-
 interface ErrorBannerProps {
   message: string;
   onRetry: () => void;
@@ -73,8 +69,6 @@ function ErrorBanner({ message, onRetry }: ErrorBannerProps) {
     </div>
   );
 }
-
-// ── New-response pill ────────────────────────────────────────────────────────
 
 interface NewResponsePillProps {
   onClick: () => void;
@@ -100,8 +94,6 @@ function NewResponsePill({ onClick }: NewResponsePillProps) {
     </div>
   );
 }
-
-// ── Composer ─────────────────────────────────────────────────────────────────
 
 interface ComposerProps {
   input: string;
@@ -183,8 +175,6 @@ function Composer({ input, onInputChange, onSend, onStop, isStreaming }: Compose
     </div>
   );
 }
-
-// ── ChatPane ─────────────────────────────────────────────────────────────────
 
 interface ChatPaneProps {
   threadId: string | null;

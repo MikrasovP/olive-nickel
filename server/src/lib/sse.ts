@@ -92,12 +92,7 @@ export function toSSEResponse(stream: ReadableStream, logger?: Logger): Response
 /** Pre-stream framed SSE error (status 200 so the browser reads the stream body). */
 export function sseErrorResponse(errorText: string): Response {
   const body = `data: ${JSON.stringify({ type: 'error', errorText })}\n\ndata: [DONE]\n\n`;
-  return new Response(body, {
-    status: 200,
-    headers: {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
-      'x-vercel-ai-ui-message-stream': 'v1',
-    },
-  });
+  // Same headers the streaming path uses; the extra connection / x-accel-buffering
+  // entries are harmless on this pre-stream error response.
+  return new Response(body, { status: 200, headers: UI_MESSAGE_STREAM_HEADERS });
 }

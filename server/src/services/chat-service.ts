@@ -1,6 +1,6 @@
+import { RESOURCE_ID } from '../lib/ids.js';
 import type { ThreadStore } from './conversation-service.js';
 
-const RESOURCE_ID = 'local-user';
 const MAX_TITLE_LEN = 60;
 
 type ChatMessage = {

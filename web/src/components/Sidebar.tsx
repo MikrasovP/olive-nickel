@@ -52,7 +52,7 @@ function ConversationItem({ conversation, isActive, onSelect, onDelete }: Conver
         : 'cursor-pointer border-transparent hover:bg-surface-subtle',
   ].join(' ');
 
-  // ── Confirm state: row content morphs in place (no overlap) ────────────────
+  // Confirm state: row content morphs in place (no overlap).
   if (confirming) {
     return (
       <div ref={rowRef} className={rowClasses} data-testid="conversation-item">
@@ -85,7 +85,7 @@ function ConversationItem({ conversation, isActive, onSelect, onDelete }: Conver
     );
   }
 
-  // ── Normal state ───────────────────────────────────────────────────────────
+  // Normal state.
   return (
     <div
       ref={rowRef}

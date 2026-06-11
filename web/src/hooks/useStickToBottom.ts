@@ -5,8 +5,6 @@ const BOTTOM_THRESHOLD_PX = 80;
 interface UseStickToBottomResult<T extends HTMLElement> {
   /** Attach to the scrollable messages container. */
   scrollRef: React.RefObject<T | null>;
-  /** True when the user is within ~80px of the bottom. */
-  atBottom: boolean;
   /**
    * True when new content arrived while the user was scrolled up — drives the
    * "New response" pill. Cleared once the user reaches the bottom by any means.
@@ -34,7 +32,6 @@ interface UseStickToBottomResult<T extends HTMLElement> {
 export function useStickToBottom<T extends HTMLElement>(): UseStickToBottomResult<T> {
   const scrollRef = useRef<T>(null);
   const atBottomRef = useRef(true);
-  const [atBottom, setAtBottom] = useState(true);
   const [hasNewContent, setHasNewContent] = useState(false);
   const rafRef = useRef<number | null>(null);
 
@@ -47,10 +44,7 @@ export function useStickToBottom<T extends HTMLElement>(): UseStickToBottomResul
     const el = scrollRef.current;
     if (!el) return;
     const next = isAtBottom(el);
-    if (next !== atBottomRef.current) {
-      atBottomRef.current = next;
-      setAtBottom(next);
-    }
+    atBottomRef.current = next;
     // Reaching the bottom by any means clears the unseen-content flag.
     if (next) setHasNewContent(false);
   }, [isAtBottom]);
@@ -92,5 +86,5 @@ export function useStickToBottom<T extends HTMLElement>(): UseStickToBottomResul
     }
   }, []);
 
-  return { scrollRef, atBottom, hasNewContent, scrollToBottom, onContentChange };
+  return { scrollRef, hasNewContent, scrollToBottom, onContentChange };
 }

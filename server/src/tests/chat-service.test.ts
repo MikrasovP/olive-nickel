@@ -5,6 +5,7 @@ import {
   lastUserMessageLength,
 } from '../services/chat-service.js';
 import { createFakeThreadStore, type FakeThreadStore } from './fixtures/thread-store.js';
+import { RESOURCE_ID } from '../lib/ids.js';
 
 const THREAD_ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
 
@@ -45,7 +46,7 @@ describe('ensureThreadWithTitle', () => {
   });
 
   it('does not overwrite an existing non-default title', async () => {
-    await store.createThread({ threadId: THREAD_ID, resourceId: 'local-user', title: 'Original' });
+    await store.createThread({ threadId: THREAD_ID, resourceId: RESOURCE_ID, title: 'Original' });
     await ensureThreadWithTitle({
       store,
       threadId: THREAD_ID,

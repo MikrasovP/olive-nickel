@@ -1,8 +1,6 @@
-import { ProductCarousel } from './ProductCarousel';
+import { ProductCarousel, CARD_WIDTH_REM } from './ProductCarousel';
 import { buildSectionHeader } from '../lib/productSection';
 import type { ToolOutput } from '../types';
-
-const CARD_WIDTH_REM = 13;
 
 interface CarouselSkeletonProps {
   count?: number;

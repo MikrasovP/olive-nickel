@@ -29,7 +29,8 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         channel: undefined,
-        executablePath: undefined,
+        // executablePath lives under launchOptions, not directly on `use`.
+        launchOptions: { executablePath: undefined },
       },
     },
   ],
