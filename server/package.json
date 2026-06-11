@@ -8,7 +8,7 @@
     "dev": "mastra dev",
     "build": "mastra build",
     "typecheck": "tsc --noEmit",
-    "check:api": "tsx src/dev/check-dummyjson.ts",
+    "lint": "eslint .",
     "test": "vitest run --config vitest.config.ts",
     "test:watch": "vitest --config vitest.config.ts",
     "eval": "vitest run --config vitest.eval.config.ts"
@@ -16,17 +16,24 @@
   "dependencies": {
     "@mastra/ai-sdk": "^1.4.4",
     "@mastra/core": "^1.41.0",
-    "@mastra/libsql": "^1.12.1",
     "@mastra/memory": "^1.20.2",
     "@mastra/pg": "^1.12.1",
+    "ai": "^6.0.201",
     "mastra": "^1.12.2",
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.10.0",
+    "@types/pg": "^8.20.0",
     "@vitest/coverage-v8": "^4.1.8",
+    "dotenv": "^17.4.2",
+    "eslint": "^10.4.1",
+    "globals": "^17.6.0",
+    "pg": "^8.21.0",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
+    "typescript-eslint": "^8.61.0",
     "vitest": "^4.1.8"
   }
 }

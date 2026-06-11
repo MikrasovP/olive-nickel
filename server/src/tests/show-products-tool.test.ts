@@ -1,10 +1,7 @@
 /**
- * Unit tests for the showProducts presentation tool.
- *
- * showProducts is an echo tool (like suggestFollowUps): the UI renders a
- * carousel from output === input === { title, products }. These tests pin the
- * frozen web contract: input schema shape, optional discountPercentage via the
- * nullish convention, the 1–8 product / ≤60-char-title bounds, and the echo.
+ * showProducts is an echo tool: the UI renders a carousel from
+ * output === input === { title, products }. These tests pin the frozen web
+ * contract: schema shape, nullish discountPercentage, 1–8 / ≤60-char bounds, echo.
  */
 
 import { describe, it, expect } from 'vitest';

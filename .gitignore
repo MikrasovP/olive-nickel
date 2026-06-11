@@ -11,9 +11,7 @@ dist/
 build/
 .mastra/
 
-# local databases / docker volumes
-*.db
-*.db-*
+# docker volumes
 postgres-data/
 
 # test artifacts

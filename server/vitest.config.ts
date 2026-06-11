@@ -6,6 +6,7 @@ export default defineConfig({
     environment: 'node',
     include: ['src/tests/**/*.test.ts'],
     exclude: ['src/tests/**/*.eval.ts'],
+    setupFiles: ['src/tests/setup-env.ts'],
     testTimeout: 30000,
   },
 });

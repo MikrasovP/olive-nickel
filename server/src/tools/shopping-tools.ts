@@ -2,8 +2,6 @@ import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import { searchProducts, browseCategory } from '../lib/dummyjson-client.js';
 
-// ─── suggestFollowUps tool ────────────────────────────────────────────────────
-
 export const suggestFollowUpsTool = createTool({
   id: 'suggestFollowUps',
   description: `Call this tool ONCE as the FINAL tool call of any turn where you returned product results. Attach 1–3 short follow-up suggestion chips to your answer.
@@ -27,8 +25,6 @@ Rules:
     return { suggestions: input.suggestions };
   },
 });
-
-// ─── showProducts tool ────────────────────────────────────────────────────────
 
 // The trimmed product shape rendered by the web ProductCard. Field names/types
 // match ProductSummary in dummyjson-client.ts EXACTLY (the contract the UI
@@ -108,8 +104,6 @@ const CATEGORY_SLUGS = [
 
 const CategoryEnum = z.enum(CATEGORY_SLUGS);
 
-// ─── searchProducts tool ──────────────────────────────────────────────────────
-
 export const searchProductsTool = createTool({
   id: 'searchProducts',
   description: `Search the product catalog by keyword.
@@ -172,8 +166,6 @@ IMPORTANT RULES:
     return searchProducts(input);
   },
 });
-
-// ─── browseCategory tool ──────────────────────────────────────────────────────
 
 export const browseCategoryTool = createTool({
   id: 'browseCategory',

@@ -1,4 +1,5 @@
 import { Mastra } from '@mastra/core';
+import { PostgresStore } from '@mastra/pg';
 import { shoppingAgent, shoppingMemory } from '../agent/shopping-agent.js';
 import {
   listConversationsRoute,
@@ -7,28 +8,17 @@ import {
 } from '../routes/conversations.js';
 import { chatRouteHandler } from '../routes/chat.js';
 
-// ─── Storage ──────────────────────────────────────────────────────────────────
-// Created synchronously; Mastra initialises it internally on first use.
-
-let storage: import('@mastra/core/storage').MastraCompositeStore;
-
-if (process.env.DATABASE_URL) {
-  console.log('[storage] DATABASE_URL detected → using PostgresStore');
-  const { PostgresStore } = await import('@mastra/pg');
-  storage = new PostgresStore({
-    id: 'pg-storage',
-    connectionString: process.env.DATABASE_URL,
-  });
-} else {
-  console.log('[storage] No DATABASE_URL → using LibSQLStore (file:./local.db)');
-  const { LibSQLStore } = await import('@mastra/libsql');
-  storage = new LibSQLStore({
-    id: 'libsql-storage',
-    url: 'file:./local.db',
-  });
+if (!process.env.DATABASE_URL) {
+  throw new Error(
+    'DATABASE_URL is required. Start Postgres with `docker compose up -d` and set ' +
+      'DATABASE_URL in server/.env (see server/.env.example).',
+  );
 }
 
-// ─── Mastra instance ──────────────────────────────────────────────────────────
+const storage = new PostgresStore({
+  id: 'pg-storage',
+  connectionString: process.env.DATABASE_URL,
+});
 
 export const mastra = new Mastra({
   agents: {
@@ -51,11 +41,7 @@ export const mastra = new Mastra({
       credentials: false,
     },
     apiRoutes: [
-      // Custom /chat route with thread-bound memory
       chatRouteHandler,
-      // Conversation management routes
-      // NOTE: POST /api/conversations is removed — threadId is now generated
-      // client-side (crypto.randomUUID()) and POST /chat creates-if-missing.
       listConversationsRoute,
       getConversationMessagesRoute,
       deleteConversationRoute,
