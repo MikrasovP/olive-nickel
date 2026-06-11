@@ -76,13 +76,19 @@ I kept usage narrow — one agent, two tools, Memory — and no workflows or net
   server-rendered surface area. Here the backend already exists (the Mastra server), so
   Next would be reduced to a static file server with a proxy. Vite is the smaller,
   faster tool for "an SPA that talks to an API."
-- **Chat UI kits (assistant-ui, CopilotKit).** The in-chat product widget is the
-  centerpiece deliverable; I wanted to own its rendering completely rather than fit it
-  into someone else's slot system. `useChat` already provides the state layer.
+- **Chat UI kits (assistant-ui, CopilotKit).** Not rejected on principle — this app
+  leans on libraries wherever they fit (`useChat` for stream state, react-markdown for
+  message rendering). The kits lost on fit: what they provide is the chat shell
+  (message list, composer, thread UI), which `useChat` plus a little markup already
+  covers, while the component this assignment is actually graded on — the in-chat
+  product widget and its streaming states (skeleton → curated carousel → fallback) —
+  would still be fully custom code, just written inside their slot and theming APIs.
+  A kit would add an API surface to learn without writing any of the code that matters
+  here. In a bigger chat product (attachments, branching, auth) the calculus flips.
 
-Model: `gpt-5-mini` by default via Mastra's model router (`MODEL` in `server/.env` overrides it).
-Cheap, fast, and reliable at tool calling — and the eval suite (below) is how I'd detect
-that a model swap broke tool selection.
+Model: `gpt-5.4-mini` by default via Mastra's model router (`MODEL` in `server/.env`
+overrides it — `gpt-5.4-nano` is the cheaper option). Fast and reliable at tool calling —
+and the eval suite (below) is how I'd detect that a model swap broke tool selection.
 
 ## Retrieval strategy
 
@@ -100,8 +106,12 @@ zod-constrained retrieval tools:
 - **`searchProducts(query, minPrice?, maxPrice?, limit?)`** → `/products/search`.
   The tool description and system prompt require *concrete product nouns* as the query
   ("laptop", "lipstick") — never intent adjectives, which finding #1 shows would return
-  nothing. On zero results it retries once with the most concrete single keyword, then
-  returns an empty list with a hint telling the model to pivot or be honest.
+  nothing. On zero results it retries once with the query's **last token** — a cheap
+  head-noun heuristic: English product phrases usually end in the noun ("red lipstick" →
+  "lipstick"). It's wrong for trailing modifiers ("sneakers in white" → "white"); I kept
+  it because the model is prompted to send concrete nouns in the first place, so the
+  fallback is a second chance, not the primary path. After that it returns an empty list
+  with a hint telling the model to pivot or be honest.
 - **`browseCategory(category, sortBy?, order?, minPrice?, maxPrice?, limit?)`** →
   `/products/category/{slug}`. The `category` parameter is a **zod enum of the 24 real
   slugs** — the model cannot invent a category; a bad guess fails validation and the
@@ -177,15 +187,18 @@ problems:
   typed against a narrow storage interface, so it's testable against an in-memory fake),
   and shared mocks live in dedicated fixture modules, not inline in specs. No network,
   no key, runs in CI on every change.
-- **Storage contract (4 tests, `npm run test:integration`)** — the same service
+- **Storage contract (8 tests, `npm run test:integration`)** — the same service
   functions against a real Postgres: a dedicated `shopping_copilot_test` database on
   the docker-compose instance, never the dev data. A separate, explicit command:
   Postgres is a hard requirement and the suite fails loudly rather than skipping —
   a command should always run the same tests. This is deliberately *not* a
   duplicate of the unit suite: the unit tests verify my logic against an in-memory fake
-  of the storage interface, and these four verify the assumptions that fake encodes —
-  real ordering, real persistence, real SQL semantics. If the fake and the database
-  ever disagree, this thin layer is what catches it.
+  of the storage interface, and these eight verify the assumptions that fake encodes —
+  real ordering, real persistence, real SQL semantics, the thread-creation/title write
+  path (a browser-supplied UUID becomes a real thread, titled from the first message),
+  and a showProducts tool-part round-trip (save → recall → AI SDK v5) so reopened
+  conversations re-render their product cards. If the fake and the database ever
+  disagree, this thin layer is what catches it.
 - **UI integration (14 Playwright tests, `npm run test:e2e`)** — the rendering contract,
   with the backend mocked: suggestion chips on the empty state, product cards rendered
   from a scripted SSE stream, history rehydrated from the messages endpoint on a
@@ -198,7 +211,7 @@ problems:
   a message, watch cards stream in, reload, resume the conversation, delete it. It needs
   the running stack and spends real tokens, so it's a manual pre-submission gate rather
   than CI.
-- **Eval suite (25 cases, `npm run eval`)** — the probabilistic core, and the only layer
+- **Eval suite (28 cases, `npm run eval`)** — the probabilistic core, and the only layer
   that tests the prompt. Each case sends a realistic user message to the real agent and
   asserts on the **emitted tool calls** — names and arguments, not prose. Cases cover
   direct category/search intent, price constraints, "cheapest" → sort mapping, ambiguous
@@ -256,8 +269,9 @@ than the Hono routes.
 - **Evals sample the intent space, they don't cover it**, and they don't run in CI. With
   more time: a larger case set wired to Mastra scorers, run nightly, with results
   tracked over time so prompt changes show their blast radius.
-- **No retry/backoff on DummyJSON calls** — just a 5s timeout and an honest error. A
-  tiny cache would also make repeated category browses instant.
+- **Minimal resilience on DummyJSON calls** — a 5s timeout and one immediate retry
+  (300ms), then an honest error. No exponential backoff or circuit breaker. A tiny
+  cache would also make repeated category browses instant.
 
 ## Future improvements
 
@@ -265,6 +279,6 @@ These are deliberately out of scope for the assignment — what I'd tackle first
 
 - **Telemetry and log collection** — today the server has only console.log lines. Mastra has built-in OpenTelemetry-based observability that can be enabled via config on the Mastra instance, giving per-turn traces (tool-call latencies, token usage); pair with structured logs shipped to a collector. This is what answers "why was this turn slow" in production.
 - **Rate limiting on the open API** — every endpoint is currently unauthenticated, and POST /chat spends OpenAI tokens, so an open deployment is an open wallet. A per-client rate limit (Hono middleware in front of the chat route, token-bucket style) is a prerequisite for any public exposure; it protects both the service and the upstream OpenAI quota.
-- **LLM-agnostic configuration** — the agent already goes through Mastra's model router, but the provider prefix is hardcoded (`openai/${MODEL ?? 'gpt-5-mini'}`), so MODEL only swaps models within OpenAI. Making the full router string configurable (e.g. `anthropic/claude-...`) makes provider swaps pure config — and the existing eval suite is exactly the regression gate that makes such swaps safe.
+- **LLM-agnostic configuration** — the agent already goes through Mastra's model router, but the provider prefix is hardcoded (`openai/${MODEL ?? 'gpt-5.4-mini'}`), so MODEL only swaps models within OpenAI. Making the full router string configurable (e.g. `anthropic/claude-...`) makes provider swaps pure config — and the existing eval suite is exactly the regression gate that makes such swaps safe.
 - **JWT auth → real multi-user** — as noted above, the resource id is hardcoded to a single user. The concrete next step: auth middleware that validates a JWT and populates the Mastra resource id per request. Storage is already keyed by resource, so this is middleware plus a lookup — no schema change.
 - **Web research for deep comparisons** — the catalog gives only title, description, price, and rating, which is too thin when a user asks "which of these two is actually better?". A web-search tool (Tavily or similar) as an additional agent tool would let the agent pull external reviews and specs to ground a real comparison between catalog items. Honest caveat: it adds a new failure-and-latency surface, and the results must stay pinned to the catalog items being compared — the agent cannot drift into recommending products we don't sell.
