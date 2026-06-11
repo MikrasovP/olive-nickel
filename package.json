@@ -7,8 +7,10 @@
     "setup": "npm install --prefix server && npm install --prefix web",
     "dev": "concurrently -n server,web -c blue,green \"npm run dev --prefix server\" \"npm run dev --prefix web\"",
     "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix web",
-    "test": "npm test --prefix server",
+    "lint": "npm run lint --prefix server && npm run lint --prefix web",
+    "test": "npm test --prefix server && npm test --prefix web",
     "test:e2e": "npm run test:e2e --prefix web",
+    "test:e2e:full": "npm run test:e2e:full --prefix web",
     "eval": "npm run eval --prefix server"
   },
   "devDependencies": {

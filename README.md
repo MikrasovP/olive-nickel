@@ -6,35 +6,31 @@ product cards inside the conversation. Conversations persist and can be resumed.
 
 ## Setup and run
 
-Requirements: Node 22+, an OpenAI API key. Postgres is optional (Docker).
+Requirements: Node 22+, an OpenAI API key, Docker (for Postgres).
 
 ```bash
 npm install          # root tooling (concurrently)
 npm run setup        # installs server/ and web/ dependencies
 
 cp server/.env.example server/.env
-# edit server/.env and set OPENAI_API_KEY
+# edit server/.env and set OPENAI_API_KEY (DATABASE_URL already matches docker-compose)
 
+docker compose up -d # Postgres on :5433 — conversations live here
 npm run dev          # starts the Mastra server (:4111) and the web app (:5173)
 ```
 
-Open http://localhost:5173.
-
-By default conversations are stored in a local SQLite (LibSQL) file — no other services
-needed. To use Postgres instead (what I'd run in production):
-
-```bash
-docker compose up -d                  # Postgres on :5433
-# uncomment DATABASE_URL in server/.env
-npm run dev
-```
+Open http://localhost:5173. Storage is Postgres-only by design: persistence should run
+on the same engine in dev and production, and the server fails fast at boot with the
+compose command in the error if the database is missing.
 
 Tests:
 
 ```bash
-npm test             # server unit + integration tests (no network, no API key)
-npm run test:e2e     # Playwright smoke tests (network fully stubbed)
-npm run eval         # LLM eval suite — requires OPENAI_API_KEY, costs tokens
+npm test              # server + web unit tests; storage-integration tests auto-run when Postgres is up
+npm run lint          # ESLint in both packages (incl. a 500-line max-lines cap)
+npm run test:e2e      # Playwright UI-integration suite (backend mocked)
+npm run test:e2e:full # full-stack smoke: real stack, nothing mocked — needs `npm run dev` + Postgres + API key
+npm run eval          # LLM eval suite — requires OPENAI_API_KEY, costs tokens
 ```
 
 ## Architecture & framework choice
@@ -53,8 +49,8 @@ connections. WebSockets would buy nothing here and cost reconnect/heartbeat logi
 **Why Mastra:** half of this assignment's requirements — persistence across refreshes,
 conversation list, resume — are exactly Mastra Memory's feature set (threads, resources,
 storage adapters). Hand-rolling that is a day of repo + REST code that the framework
-replaces with configuration, and the storage backend (LibSQL ↔ Postgres) becomes a
-one-line swap rather than architecture. The cost I accepted: more abstraction surface to
+replaces with configuration, and the storage backend (Postgres via `PostgresStore`)
+becomes an adapter config line rather than architecture. The cost I accepted: more abstraction surface to
 understand (memory message selection, the stream format conversion, the server runtime).
 I kept usage narrow — one agent, two tools, Memory — and no workflows or networks.
 
@@ -140,8 +136,8 @@ grid, interleaved with the text in part order.
 ## Conversation & state
 
 Persistence lives **server-side in Mastra Memory**: a conversation is a memory *thread*
-(single local user as the *resource*), stored in LibSQL by default or Postgres via
-`DATABASE_URL`. Messages are stored with their **tool-call parts intact**, so reopening a
+(single local user as the *resource*), stored in Postgres (`DATABASE_URL`, docker-compose
+for local dev). Messages are stored with their **tool-call parts intact**, so reopening a
 conversation re-renders the product cards from storage exactly as they streamed live —
 the messages endpoint converts stored messages to AI SDK UIMessage JSON that `useChat`
 takes as initial state. The model also regains tool context for follow-ups ("the second
@@ -153,8 +149,9 @@ nothing. Server-side storage answers the failure cases structurally: the only st
 client holds is the active thread id in the URL (`?c=...`). Clearing browser storage
 loses nothing; worst case you land on a fresh chat and pick the old one from the sidebar.
 
-Failure behavior: the schema is created idempotently on boot, so a missing/deleted
-database file just means empty history, not a crash. Storage writes happen after the
+Failure behavior: the schema is created idempotently on boot; if Postgres itself is
+unreachable, the server fails fast with an error naming the compose command rather than
+limping along stateless. Storage writes happen after the
 turn completes — a write failure loses at most the last exchange, never a half-written
 conversation. A mid-stream disconnect loses the partial render only; the completed turn
 is persisted server-side and a reload recovers it. If the OpenAI call fails (bad key,
@@ -166,16 +163,32 @@ UI shows its normal retry banner instead of a dead request.
 The test suite treats the deterministic shell and the probabilistic core as different
 problems:
 
-- **Unit tests (79, `npm test`)** — the deterministic shell: DummyJSON URL construction,
-  zod rejection of malformed API responses, local price filtering, result trimming, the
-  zero-result fallback, the category enum rejecting invented slugs, and thread lifecycle
-  (create/list/resume/delete) against a real in-memory LibSQL store. No network, no key,
-  runs in CI on every change.
-- **E2E smoke (10 Playwright tests, `npm run test:e2e`)** — the rendering contract, with
-  the network fully stubbed: suggestion chips on the empty state, product cards rendered
+- **Unit tests (87 server + 38 web, `npm test`)** — the deterministic shell: DummyJSON
+  URL construction, zod rejection of malformed API responses, local price filtering and
+  the zero-result/price fallbacks, the SSE stream guard (including the stall-timer
+  crash regression), and thread lifecycle/title logic; on the web side, the pure logic
+  (error-message allowlist, message-part classification, product-section states).
+  Two rules I hold these to: tests import the **real** route/service functions, never
+  re-implemented copies (business logic is extracted from route handlers into services
+  typed against a narrow storage interface, so it's testable against an in-memory fake),
+  and shared mocks live in dedicated fixture modules, not inline in specs. No network,
+  no key, runs in CI on every change.
+- **Storage integration (4 tests, included in `npm test`)** — the same service functions
+  against a real Postgres: a dedicated `shopping_copilot_test` database on the
+  docker-compose instance, never the dev data. Skipped automatically when the database
+  is unreachable, so `npm test` stays runnable anywhere.
+- **UI integration (13 Playwright tests, `npm run test:e2e`)** — the rendering contract,
+  with the backend mocked: suggestion chips on the empty state, product cards rendered
   from a scripted SSE stream, history rehydrated from the messages endpoint on a
-  `?c=<id>` load, and the new-chat flow. The stubbed chunks are derived from the
-  installed AI SDK's own types, so a protocol drift breaks these tests.
+  `?c=<id>` load, the new-chat and delete flows, and streaming edge cases (a heavy
+  stream must not crash the page; raw internal errors must never render verbatim). The
+  stubbed chunks are derived from the installed AI SDK's own types, so a protocol drift
+  breaks these tests. I deliberately don't call this layer e2e — the backend is stubbed.
+- **Full-stack smoke (`npm run test:e2e:full`)** — the one true end-to-end path, nothing
+  mocked: a real browser drives the real server, Postgres, catalog API, and model — send
+  a message, watch cards stream in, reload, resume the conversation, delete it. It needs
+  the running stack and spends real tokens, so it's a manual pre-submission gate rather
+  than CI.
 - **Eval suite (25 cases, `npm run eval`)** — the probabilistic core, and the only layer
   that tests the prompt. Each case sends a realistic user message to the real agent and
   asserts on the **emitted tool calls** — names and arguments, not prose. Cases cover
@@ -192,12 +205,20 @@ problems:
   but a real prompt regression does. It needs an API key and costs tokens, so it's a
   separate command, not part of `npm test`.
 
+On tooling: **Vitest** runs every deterministic layer in both packages plus the eval
+harness — one runner and one assertion API across the whole repo, with native ESM/TS
+support and (on the web side) the exact transform pipeline Vite already uses.
+**Playwright** because the browser layer needs a real engine, not jsdom: the
+streaming-crash regression only reproduces with real layout and scrolling, and
+Playwright's network interception is what makes SSE streams scriptable deterministically.
+
 What this catches: plumbing regressions (free, deterministically), rendering breakage,
 and prompt/model regressions in tool selection — the failure mode traditional tests
 can't see. What slips through: response *quality* (the evals check which tools were
-called, only weakly what was said), ranking quality within results, visual regressions
-(no screenshot diffing), and HTTP-handler wiring (integration tests hit the memory layer
-directly, not the Hono routes).
+called, only weakly what was said), ranking quality within results, and visual
+regressions (no screenshot diffing). HTTP-handler wiring is exercised only by the
+full-stack smoke, since the deterministic suites test the extracted services rather
+than the Hono routes.
 
 ## Known limitations
 
