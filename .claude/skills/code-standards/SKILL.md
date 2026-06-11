@@ -87,6 +87,20 @@ description: Code standards for this repo (shopping copilot — Mastra server + 
   `import.meta.env.DEV`. Nothing in `src/dev/` may reach a production bundle —
   verify with a build + grep when touching it.
 
+## Magic strings and identifiers
+
+- A string that is a **cross-file or cross-system contract** must be a named
+  constant with exactly one owning module, imported everywhere else: agent
+  registry keys (`agentId`), resource ids, SSE protocol headers and markers,
+  database/table names, route paths used in more than one place, test ids.
+  A duplicated literal turns a rename into a runtime failure instead of a
+  compile error.
+- Repetition is the trigger: the same semantic literal in two places → extract
+  it to the module that owns the concept (e.g. the agent module owns its id).
+- Prefer exported `const` values and `as const` maps over TypeScript `enum`.
+- Inline strings stay acceptable for single-use, locally-scoped text:
+  user-facing copy, zod validation messages, log messages, one-off class names.
+
 ## Coupled strings (change in lockstep or not at all)
 
 - Server error copy (`server/src/lib/error-messages.ts`) is mirrored by the web
