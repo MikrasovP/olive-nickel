@@ -44,9 +44,16 @@ export const chatRouteHandler = registerApiRoute('/chat', {
       );
     }
 
+    // content-length is absent on chunked requests, so enforce the limit on the read body too.
     let rawBody: unknown;
     try {
-      rawBody = await c.req.json();
+      const rawText = await c.req.text();
+      if (rawText.length > MAX_CONTENT_LENGTH) {
+        return sseErrorResponse(
+          'Your request is too large. Please shorten your message and try again.',
+        );
+      }
+      rawBody = JSON.parse(rawText);
     } catch {
       return sseErrorResponse('Invalid JSON in request body.');
     }
