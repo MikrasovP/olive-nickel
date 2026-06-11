@@ -1,12 +1,17 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import type { UIMessage } from 'ai';
 import { Menu } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { ChatPane } from './components/ChatPane';
-import { WidgetPreview } from './components/WidgetPreview';
 import { useToast } from './components/Toast';
 import { fetchConversations, deleteConversation } from './lib/api';
 import type { Conversation } from './types';
+
+// Dev-only visual harness. Guarding the import with import.meta.env.DEV lets
+// Vite drop the dynamic chunk from production builds entirely.
+const WidgetPreview = import.meta.env.DEV
+  ? lazy(() => import('./dev/WidgetPreview').then((m) => ({ default: m.WidgetPreview })))
+  : null;
 
 function getThreadIdFromUrl(): string | null {
   const params = new URLSearchParams(window.location.search);
@@ -39,7 +44,7 @@ export default function App() {
   // and a stale response (for an id we've since navigated away from) is ignored.
   const loadThreadIdRef = useRef<string | null>(null);
 
-  // Dev widget preview mode
+  // Dev widget preview mode — only reachable in dev builds.
   const isWidgetPreview =
     import.meta.env.DEV &&
     new URLSearchParams(window.location.search).get('dev') === 'widget';
@@ -58,6 +63,9 @@ export default function App() {
   }, [showToast]);
 
   useEffect(() => {
+    // Initial async data fetch; the setState runs in a promise callback, not
+    // synchronously in the effect body.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadConversations();
   }, [loadConversations]);
 
@@ -150,8 +158,12 @@ export default function App() {
     void loadConversations();
   }, [loadConversations]);
 
-  if (isWidgetPreview) {
-    return <WidgetPreview />;
+  if (isWidgetPreview && WidgetPreview) {
+    return (
+      <Suspense fallback={null}>
+        <WidgetPreview />
+      </Suspense>
+    );
   }
 
   return (

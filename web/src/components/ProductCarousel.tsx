@@ -23,21 +23,9 @@ export function ProductCarousel({ products }: ProductCarouselProps) {
   const [overflowing, setOverflowing] = useState(false);
   const rafRef = useRef<number | null>(null);
 
-  /*
-   * Task 1 — equality-guarded measurement.
-   *
-   * measure() is invoked from three high-frequency sources during a streamed
-   * response: the mount effect, the scroll handler, AND a ResizeObserver that
-   * refires whenever this scroller's box changes (e.g. the outer message column
-   * reflows or a vertical scrollbar appears/disappears as tokens stream in).
-   * Previously it called all three setStates unconditionally. React bails on a
-   * re-render only when EVERY queued value is unchanged, but issuing the
-   * dispatches at all adds churn and, when coupled with layout-affecting work
-   * elsewhere (ChatPane pins scrollTop on every chunk), feeds the update storm
-   * that produced the streaming crash. We mirror the current values in refs and
-   * dispatch only the ones that actually changed, so steady-state RO/scroll
-   * fires are pure no-ops that schedule nothing.
-   */
+  // measure() runs from mount, scroll, and a ResizeObserver that refires every
+  // streamed token. Mirror state in refs and dispatch only changed values so
+  // steady-state fires are no-ops — required to avoid the streaming update storm.
   const overflowingRef = useRef(false);
   const canLeftRef = useRef(false);
   const canRightRef = useRef(false);
@@ -47,13 +35,8 @@ export function ProductCarousel({ products }: ProductCarouselProps) {
     if (!el) return;
     const maxScroll = el.scrollWidth - el.clientWidth;
     const over = maxScroll > 1;
-    /*
-     * Fix 4 — use a fractional-scroll-safe epsilon AND account for padding-left.
-     * CSS padding-left on the scroller shifts the content start, which can make
-     * the browser settle at scrollLeft = paddingLeft (e.g. 4px for px-1) rather
-     * than 0 at the leftmost position. Using paddingLeft as the left threshold
-     * avoids a false canLeft=true at the leftmost snap point.
-     */
+    // paddingLeft is part of the threshold: the scroller settles at
+    // scrollLeft = paddingLeft (not 0) at the leftmost snap point.
     const paddingLeft = parseFloat(getComputedStyle(el).paddingLeft) || 0;
     const leftThreshold = paddingLeft + 1; // +1 for sub-pixel jitter
     const nextLeft = el.scrollLeft > leftThreshold;
@@ -151,12 +134,8 @@ function CarouselArrow({ side, disabled, onClick }: CarouselArrowProps) {
       aria-label={side === 'left' ? 'Scroll left' : 'Scroll right'}
       onClick={onClick}
       disabled={disabled}
-      /*
-       * Fix 4 — disabled:opacity-0 can lose the CSS cascade race against
-       * group-hover:opacity-100 in Tailwind v4. Replace with an explicit
-       * conditional class so opacity-0 is always applied when disabled,
-       * regardless of utility output order.
-       */
+      // An explicit conditional opacity class is used because disabled:opacity-0
+      // can lose the Tailwind v4 cascade race against group-hover:opacity-100.
       className={[
         'absolute top-1/2 z-10 hidden h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full',
         'border border-border bg-surface/95 text-muted shadow-md backdrop-blur',

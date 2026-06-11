@@ -6,6 +6,11 @@ import { ProductSection } from './ProductSection';
 import { ProductCarousel } from './ProductCarousel';
 import { FollowUpChips } from './FollowUpChips';
 import { extractFollowUps } from '../lib/followUps';
+import {
+  isRetrievalToolPart,
+  isShowProductsPart,
+  hasCuratedShowProducts,
+} from '../lib/messageParts';
 import type { ShowProductsOutput, ToolOutput } from '../types';
 
 interface Props {
@@ -36,51 +41,12 @@ function AssistantAvatar() {
   return (
     <div
       aria-hidden="true"
-      /*
-       * Fix 1 — vertical alignment with first text line.
-       * Measured: prose-chat line-height 1.7 at 0.9375rem gives a 20px rendered
-       * line box. First-line center sits 1px above the prose container top
-       * (firstLineTop − proseChatTop = 2px, so firstLineCenterY = proseChatTop + 12px).
-       * Avatar (26px) center must land at the same Y: avatar top = proseChatTop − 1px.
-       * mt-[-1px] achieves this precisely (measured offset before: +4px, after: 0px).
-       */
+      // mt-[-1px] aligns the 26px avatar center with the first prose-chat line.
       className="mt-[-1px] flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full bg-accent"
     >
       <span className="text-[11px] font-bold tracking-tight text-white">S</span>
     </div>
   );
-}
-
-type ToolPart = {
-  type: string;
-  state: 'input-streaming' | 'input-available' | 'output-available' | 'output-error';
-  output?: unknown;
-  errorText?: string;
-};
-
-/** Retrieval tools that emit a `ToolOutput` (products + appliedFilters). */
-function isRetrievalToolPart(part: { type: string }): part is ToolPart {
-  return part.type === 'tool-searchProducts' || part.type === 'tool-browseCategory';
-}
-
-/** The curate-and-display tool (Task 4). Output === input ShowProductsOutput. */
-function isShowProductsPart(part: { type: string }): part is ToolPart {
-  return part.type === 'tool-showProducts';
-}
-
-/**
- * True if the message contains a `tool-showProducts` part with a usable,
- * output-available payload (≥1 product). When present, retrieval parts must NOT
- * render their own carousels — the curated set is authoritative.
- */
-function hasCuratedShowProducts(parts: ReadonlyArray<{ type: string }>): boolean {
-  return parts.some((p) => {
-    if (!isShowProductsPart(p)) return false;
-    const part = p as ToolPart;
-    if (part.state !== 'output-available') return false;
-    const out = part.output as ShowProductsOutput | undefined;
-    return !!out && Array.isArray(out.products) && out.products.length > 0;
-  });
 }
 
 /** Header (agent title + item count) for a curated `showProducts` carousel. */
@@ -102,10 +68,7 @@ function CuratedSection({ output }: { output: ShowProductsOutput }) {
   );
 }
 
-/**
- * Markdown component map (Task D). Most typography is handled by `.prose-chat`
- * in index.css; links open safely in a new tab here.
- */
+// Typography lives in `.prose-chat` (index.css); links open safely in a new tab.
 const markdownComponents: Components = {
   a: ({ href, children, ...props }) => (
     <a href={href} target="_blank" rel="noopener noreferrer" {...props}>
@@ -151,12 +114,9 @@ export function MessageBubble({
   // otherwise excluded from the in-order render below.
   const followUps = showFollowUps ? extractFollowUps(message.parts) : [];
 
-  // Task 4 — message-level curation check. If a usable `tool-showProducts` part
-  // exists anywhere in this message, the curated set is authoritative and
-  // retrieval parts do NOT render their own carousels. The retrieval-carousel
-  // FALLBACK (graceful degradation when the model forgets to curate) only kicks
-  // in once the message has finished streaming — so retrieval carousels never
-  // flash mid-stream and then get swapped for the curated one.
+  // A usable `tool-showProducts` part makes the curated set authoritative;
+  // retrieval parts then only render as a post-finish fallback (below), so they
+  // never flash mid-stream and get swapped for the curated carousel.
   const curated = hasCuratedShowProducts(message.parts);
   const allowRetrievalCarousels = messageComplete && !curated;
 
@@ -167,11 +127,8 @@ export function MessageBubble({
         {hasParts
           ? message.parts.map((part, i) => {
               if (part.type === 'text') {
-                // Skip duplicate: if the part immediately before this one (index i-1) is
-                // also a text part with the same trimmed text, skip it — the model
-                // occasionally emits the same sentence twice consecutively. Only adjacent
-                // identical text parts are suppressed; non-adjacent or non-identical parts
-                // are always rendered.
+                // Suppress an adjacent duplicate text part (the model occasionally
+                // emits the same sentence twice in a row).
                 const prevPart = i > 0 ? message.parts[i - 1] : undefined;
                 if (
                   prevPart &&
@@ -224,7 +181,7 @@ export function MessageBubble({
           <FollowUpChips suggestions={followUps} onSelect={onFollowUp} />
         )}
 
-        {/* Fix 3 — streaming-in-progress dot at end of last message content */}
+        {/* Streaming-in-progress dot at end of last message content. */}
         {showStreamingDot && (
           <div className="mt-1.5 flex h-3 items-center">
             <span
@@ -239,10 +196,7 @@ export function MessageBubble({
   );
 }
 
-/**
- * Fix 3 — Placeholder bubble shown when status === 'submitted' (request sent,
- * no content yet). Renders the assistant avatar + a 3-dot bounce loader.
- */
+/** Placeholder bubble (avatar + 3-dot loader) shown when status === 'submitted'. */
 export function SubmittedLoader() {
   return (
     <div

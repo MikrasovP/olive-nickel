@@ -49,7 +49,7 @@ function EmptyState({ onSuggestion }: EmptyStateProps) {
   );
 }
 
-// ── Error banner (Task G) ────────────────────────────────────────────────────
+// ── Error banner ─────────────────────────────────────────────────────────────
 
 interface ErrorBannerProps {
   message: string;
@@ -74,7 +74,7 @@ function ErrorBanner({ message, onRetry }: ErrorBannerProps) {
   );
 }
 
-// ── New-response pill (Task B) ───────────────────────────────────────────────
+// ── New-response pill ────────────────────────────────────────────────────────
 
 interface NewResponsePillProps {
   onClick: () => void;
@@ -200,7 +200,9 @@ export function ChatPane({
   onResponseComplete,
 }: ChatPaneProps) {
   const [input, setInput] = useState('');
+  // Latest-callback ref: keep onFinish current without re-creating useChat.
   const onResponseCompleteRef = useRef(onResponseComplete);
+  // eslint-disable-next-line react-hooks/refs -- write-only, never read in render
   onResponseCompleteRef.current = onResponseComplete;
 
   const { scrollRef, hasNewContent, scrollToBottom, onContentChange } =
@@ -215,6 +217,9 @@ export function ChatPane({
     if (threadId) threadIdRef.current = threadId;
   }, [threadId]);
 
+  // threadIdRef is read inside prepareSendMessagesRequest (at send time, not
+  // during render), so a new thread's first message uses its freshly-generated id.
+  /* eslint-disable react-hooks/refs -- ref access is deferred to the send-time callback */
   const transport = useMemo(
     () =>
       new DefaultChatTransport({
@@ -225,17 +230,14 @@ export function ChatPane({
       }),
     [],
   );
+  /* eslint-enable react-hooks/refs */
 
   const { messages, sendMessage, status, error, regenerate, stop, clearError } = useChat({
     transport,
     messages: initialMessages ?? [],
-    // Task 1 — defense-in-depth against the streaming update storm. Without
-    // throttling, every SSE chunk (hundreds during a long markdown response) is
-    // a separate React commit, and the `messages` effect below runs a
-    // layout-affecting scrollTop write on each one. Batching state updates to
-    // ~50ms windows collapses those hundreds of commits into a handful,
-    // eliminating the per-token re-render/layout churn. Available since
-    // @ai-sdk/react v3 (verified in the installed 3.0.201 types).
+    // Batches per-token SSE commits into ~50ms windows. Required: without it,
+    // each chunk triggers a layout-affecting scrollTop write and the per-token
+    // churn reproduces the streaming "Maximum update depth exceeded" crash.
     experimental_throttle: 50,
     onFinish: () => {
       onResponseCompleteRef.current?.();
@@ -275,9 +277,8 @@ export function ChatPane({
   // Show the pill only when NEW content arrived while the user was scrolled up.
   const showPill = !isEmpty && hasNewContent;
 
-  // Task 2 — never surface raw internal/React error text. Only allowlisted,
-  // server-classified (user-safe) messages pass through; anything else (client
-  // exceptions, React internals) collapses to generic copy.
+  // Only allowlisted server-classified messages pass through; raw client/React
+  // error text collapses to generic copy and never reaches the UI.
   const errorMessage = toUserErrorMessage(error?.message);
 
   return (
@@ -302,14 +303,12 @@ export function ChatPane({
                     // settled (ready/error). Older messages keep their parts in
                     // history but never render the chips.
                     showFollowUps={isLast && !isStreaming}
-                    // A message is "complete" unless it's the last one still
-                    // streaming. Gates the retrieval-carousel fallback (Task 4)
-                    // so it never flashes mid-stream.
+                    // "Complete" unless it's the last message still streaming;
+                    // gates the retrieval-carousel fallback so it never flashes.
                     messageComplete={!(isLast && isStreaming)}
                     onFollowUp={(text) => void handleSend(text)}
-                    // Fix 3 — show the streaming dot on the last assistant
-                    // message while status === 'streaming' (not 'submitted',
-                    // which shows the SubmittedLoader below instead).
+                    // Streaming dot only on the last assistant message while it
+                    // streams ('submitted' shows the SubmittedLoader instead).
                     showStreamingDot={
                       isLast &&
                       msg.role === 'assistant' &&
@@ -319,7 +318,6 @@ export function ChatPane({
                 );
               })}
 
-              {/* Fix 3 — placeholder bubble while status === 'submitted' */}
               {status === 'submitted' && <SubmittedLoader />}
 
               <div className="h-px" />

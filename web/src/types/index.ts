@@ -49,11 +49,11 @@ export interface ToolOutput {
 }
 
 /**
- * Output of the `showProducts` echo tool (Task 4). The agent curates a small,
- * named set to display; output === input. The product shape is the same trimmed
+ * Output of the `showProducts` echo tool. The agent curates a small, named set
+ * to display; output === input. The product shape is the same trimmed
  * `ProductSummary` the retrieval tools emit, so ProductCard rendering is reused.
  *
- * Contract (frozen, server side built in parallel):
+ * Contract (mirrors the server):
  *   part.type === 'tool-showProducts'
  *   when part.state === 'output-available':
  *     part.output === { title: string (≤60 chars), products: ProductSummary[] (1..8) }

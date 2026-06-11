@@ -18,5 +18,16 @@ export default defineConfig([
     languageOptions: {
       globals: globals.browser,
     },
+    rules: {
+      'max-lines': ['error', { max: 500, skipBlankLines: false, skipComments: false }],
+    },
+  },
+  // Node-context TS: e2e suites, helpers/fixtures, and root config files. These
+  // use Node globals (process, createServer, setTimeout) rather than the browser.
+  {
+    files: ['e2e/**/*.ts', '*.config.ts'],
+    languageOptions: {
+      globals: globals.node,
+    },
   },
 ])

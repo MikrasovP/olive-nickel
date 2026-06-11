@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -16,5 +17,10 @@ export default defineConfig({
         changeOrigin: true,
       },
     },
+  },
+  // Pure-logic unit layer: node environment, no jsdom, colocated *.test.ts.
+  test: {
+    environment: 'node',
+    include: ['src/**/*.test.ts'],
   },
 })
